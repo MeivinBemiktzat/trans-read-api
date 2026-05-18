@@ -65,23 +65,18 @@ class YemotCommandBuilder {
     minDigits,
     timeout,
     disableConfirmation = true,
-    allowAsterisk = false,
-    allowZero = true
+    allowAsterisk = false
 ) {
 
-    const blockAsterisk = allowAsterisk ? "no" : "yes";
-    const blockZero = allowZero ? "no" : "yes";
-
     this.params = [
-        varName,
-        "no",
-        "digits",
-        maxDigits.toString(),
-        minDigits.toString(),
-        timeout.toString(),
-        disableConfirmation ? "No" : "yes",
-        blockAsterisk,
-        blockZero
+        varName,                                   // 1
+        "no",                                      // 2
+        maxDigits.toString(),                      // 3
+        minDigits.toString(),                      // 4
+        timeout.toString(),                        // 5
+        "Digits",                                  // 6
+        disableConfirmation ? "no" : "yes",       // 7
+        allowAsterisk ? "no" : "yes"              // 8
     ];
 
     return this;
@@ -341,17 +336,15 @@ else if (query.UserAudioRecord !== undefined) {
     .addText("לשמירה בתיקייה הראשית הקישו אפס וסולמית");
 
 // עקיפה ידנית ומדויקת של פרמטרי ימות המשיח למניעת שגיאת המינימום ותמיכה בכוכביות:
-responseBuilder.params = [
-    "TargetFolderDefault",
-    "no",
-    "digits",
-    "20",
-    "1",
-    "15",
-    "No",
-    "no",
-    "yes"
-];
+responseBuilder
+    .setReadDigitsAdvanced(
+        "TargetFolderDefault",
+        20,
+        1,
+        15,
+        true,
+        true
+    );
                 }
                 break;
 
