@@ -187,15 +187,33 @@ module.exports = async (req, res) => {
         cleanupEmptyQueryVariables(query);
         
         // --- ניהול שלבים (State Machine) מעודכן עם תמיכה בהודעות מערכת ---
+// --- ניהול שלבים (State Machine) ---
 let state = 0;
-else if (query.TargetFolderCopy !== undefined) state = 55;
-else if (query.WantCopySave !== undefined) state = 4;
-if (query.SystemMessageNumber !== undefined) state = 302; // שלב שמירת הודעת מערכת סופית
-else if (query.SaveTypeChoice !== undefined) state = 301;  // שלב ניתוב לפי סוג שמירה
-else if (query.TargetFolderDefault !== undefined) state = 3;
-else if (query.VoiceIndex !== undefined) state = 2;
-else if (query.VoiceGender !== undefined) state = 1;
-else if (query.UserAudioRecord !== undefined) state = 100;
+
+if (query.SystemMessageNumber !== undefined) {
+    state = 302;
+}
+else if (query.SaveTypeChoice !== undefined) {
+    state = 301;
+}
+else if (query.TargetFolderCopy !== undefined) {
+    state = 55;
+}
+else if (query.WantCopySave !== undefined) {
+    state = 4;
+}
+else if (query.TargetFolderDefault !== undefined) {
+    state = 3;
+}
+else if (query.VoiceIndex !== undefined) {
+    state = 2;
+}
+else if (query.VoiceGender !== undefined) {
+    state = 1;
+}
+else if (query.UserAudioRecord !== undefined) {
+    state = 100;
+}
 
         TelemetryLogger.info("FlowController", "StateDetection", `שלב מזוהה: ${state}`);
         let responseBuilder = null;
