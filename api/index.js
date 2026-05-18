@@ -65,18 +65,20 @@ class YemotCommandBuilder {
     minDigits,
     timeout,
     disableConfirmation = true,
-    allowAsterisk = false
+    allowAsterisk = false,
+    allowZero = true
 ) {
 
     this.params = [
-        varName,
-        "no",
-        maxDigits.toString(),
-        minDigits.toString(),
-        timeout.toString(),
-        disableConfirmation ? "Tap" : "Digits",
-        "no",
-        allowAsterisk ? "no" : "yes"
+        varName,                           // 1
+        "no",                              // 2
+        "Digits",                          // 3
+        maxDigits.toString(),              // 4
+        minDigits.toString(),              // 5
+        timeout.toString(),                // 6
+        disableConfirmation ? "No" : "yes", // 7
+        allowAsterisk ? "no" : "yes",     // 8
+        allowZero ? "yes" : "no"          // 9
     ];
 
     return this;
@@ -320,14 +322,15 @@ else if (query.UserAudioRecord !== undefined) state = 100;
 
 // עקיפה ידנית ומדויקת של פרמטרי ימות המשיח למניעת שגיאת המינימום ותמיכה בכוכביות:
 responseBuilder.params = [
-    "TargetFolderDefault",
-    "no",
-    "20",
-    "1",
-    "15",
-    "Digits",
-    "yes",
-    "no"
+    "TargetFolderDefault", // שם משתנה
+    "no",                  // שימוש בקיים
+    "Digits",              // סוג קלט
+    "20",                  // מקסימום ספרות
+    "1",                   // מינימום ספרות
+    "15",                  // טיימאאוט
+    "No",                  // בלי "לאישור הקישו 1"
+    "no",                  // לא לחסום כוכבית
+    "yes"                  // לאפשר אפס
 ];
                 }
                 break;
@@ -364,10 +367,9 @@ responseBuilder.params = [
                     const uploadPath = cleanFolder ? `ivr2:/${cleanFolder}/${seqFileName}.wav` : `ivr2:/${seqFileName}.wav`;
                     await yemot.uploadFile(uploadPath, ttsForSave);
 
-                    responseBuilder = new YemotCommandBuilder("read")
-                        .addText(`הקובץ נשמר בהצלחה כקובץ מספר ${seqFileName}`)
-                        .addText("האם תרצו להגדיר שלוחה זו כברירת המחדל לשמירות הבאות לאישור הקישו 1 לסיום הקישו 2")
-                        .setReadDigitsAdvanced("SetDefaultChoice", 1, 1, 10, true, false, false);
+                    responseBuilder = new YemotCommandBuilder("id_list_message")
+    .addText(`הקובץ נשמר בהצלחה כקובץ מספר ${seqFileName} תודה ולהתראות`)
+    .addGoToFolder("/");
                 } 
                 else if (query.SaveTypeChoice === "2") {
                     // אם נבחרה הודעת מערכת - מבקשים 4 ספרות של מספר ההודעה
@@ -439,29 +441,9 @@ responseBuilder.params = [
                         .addText(`העותק נשמר בהצלחה כקובץ מספר ${seqFileName} תודה ולהתראות`)
                         .addGoToFolder("/"); 
                 } else { 
-                    responseBuilder = new YemotCommandBuilder("read")
-                        .addText(`הקובץ נשמר בהצלחה כקובץ מספר ${seqFileName}`)
-                        .addText("האם תרצו להגדיר שלוחה זו כברירת המחדל לשמירות הבאות לאישור הקישו 1 לסיום הקישו 2")
-                        .setReadDigitsAdvanced("SetDefaultChoice", 1, 1, 10, true, false, false);
-                }
-                break;
-
-            case 5:
-                // ====================================================================
-                // שלב 6: עדכון מועדפים במסד הנתונים ופרידה
-                // ====================================================================
-                if (query.SetDefaultChoice === "1" && query.TargetFolderDefault !== undefined) {
-                    const prefPathTxt = `ivr2:/Preferences/${ApiPhone}.txt`;
-                    const finalPrefs = cleanAndSanitizeFolder(query.TargetFolderDefault);
-                    await yemot.uploadTextFile(prefPathTxt, finalPrefs);
-                    
                     responseBuilder = new YemotCommandBuilder("id_list_message")
-                        .addText("שלוחת ברירת המחדל עודכנה בהצלחה תודה ולהתראות")
-                        .addGoToFolder("/");
-                } else {
-                    responseBuilder = new YemotCommandBuilder("id_list_message")
-                        .addText("תודה ולהתראות")
-                        .addGoToFolder("/");
+    .addText(`הקובץ נשמר בהצלחה כקובץ מספר ${seqFileName} תודה ולהתראות`)
+    .addGoToFolder("/");
                 }
                 break;
 
