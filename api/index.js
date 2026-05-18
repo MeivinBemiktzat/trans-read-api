@@ -69,16 +69,22 @@ class YemotCommandBuilder {
     allowZero = true
 ) {
 
+    // בימות: yes = לחסום
+    // no = לא לחסום
+
+    const blockAsterisk = allowAsterisk ? "no" : "yes";
+    const blockZero = allowZero ? "no" : "yes";
+
     this.params = [
-        varName,                           // 1
-        "no",                              // 2
-        "Digits",                          // 3
-        maxDigits.toString(),              // 4
-        minDigits.toString(),              // 5
-        timeout.toString(),                // 6
-        disableConfirmation ? "No" : "yes", // 7
-        allowAsterisk ? "no" : "yes",     // 8
-        allowZero ? "yes" : "no"          // 9
+        varName,                 // 1
+        "no",                    // 2
+        "digits",                // 3  !!! קטן ולא Digits
+        maxDigits.toString(),    // 4
+        minDigits.toString(),    // 5
+        timeout.toString(),      // 6
+        disableConfirmation ? "no" : "yes", // 7
+        blockAsterisk,           // 8
+        blockZero                // 9
     ];
 
     return this;
@@ -339,15 +345,15 @@ else if (query.UserAudioRecord !== undefined) {
 
 // עקיפה ידנית ומדויקת של פרמטרי ימות המשיח למניעת שגיאת המינימום ותמיכה בכוכביות:
 responseBuilder.params = [
-    "TargetFolderDefault", // שם משתנה
-    "no",                  // שימוש בקיים
-    "Digits",              // סוג קלט
-    "20",                  // מקסימום ספרות
-    "1",                   // מינימום ספרות
-    "15",                  // טיימאאוט
-    "No",                  // בלי "לאישור הקישו 1"
-    "no",                  // לא לחסום כוכבית
-    "yes"                  // לאפשר אפס
+    "TargetFolderDefault",
+    "no",
+    "digits",
+    "20",
+    "1",
+    "15",
+    "no",
+    "no",
+    "no"
 ];
                 }
                 break;
