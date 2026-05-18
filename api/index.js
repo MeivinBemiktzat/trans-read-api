@@ -180,15 +180,17 @@ module.exports = async (req, res) => {
 
         cleanupEmptyQueryVariables(query);
         
-        // --- ניהול שלבים (State Machine) חכם וחסין באגים ---
-        let state = 0;
-        if (query.SetDefaultChoice !== undefined) state = 5;
-        else if (query.TargetFolderCopy !== undefined) state = 55;
-        else if (query.WantCopySave !== undefined) state = 4;
-        else if (query.TargetFolderDefault !== undefined) state = 3;
-        else if (query.VoiceIndex !== undefined) state = 2;
-        else if (query.VoiceGender !== undefined) state = 1;
-        else if (query.UserAudioRecord !== undefined) state = 100;
+        // --- ניהול שלבים (State Machine) מעודכן עם תמיכה בהודעות מערכת ---
+let state = 0;
+if (query.SetDefaultChoice !== undefined) state = 5;
+else if (query.TargetFolderCopy !== undefined) state = 55;
+else if (query.WantCopySave !== undefined) state = 4;
+if (query.SystemMessageNumber !== undefined) state = 302; // שלב שמירת הודעת מערכת סופית
+else if (query.SaveTypeChoice !== undefined) state = 301;  // שלב ניתוב לפי סוג שמירה
+else if (query.TargetFolderDefault !== undefined) state = 3;
+else if (query.VoiceIndex !== undefined) state = 2;
+else if (query.VoiceGender !== undefined) state = 1;
+else if (query.UserAudioRecord !== undefined) state = 100;
 
         TelemetryLogger.info("FlowController", "StateDetection", `שלב מזוהה: ${state}`);
         let responseBuilder = null;
@@ -307,33 +309,96 @@ module.exports = async (req, res) => {
                         .setReadDigitsAdvanced("WantCopySave", 1, 1, 10, true, false, false);
                 } else {
                     responseBuilder = new YemotCommandBuilder("read")
-                        .addFile(`${TEMP_FOLDER}/${ApiCallId}_tts`)
-                        .addText("הקובץ הושמע בהצלחה כעת נעבור לשמירת הקובץ במערכת")
-                        .addText("נא הקישו את מספר השלוחה לשמירה למעבר בין שלוחות פנימיות הקישו כוכבית ובסיום הקישו סולמית")
-                        .addText("לשמירה בתיקייה הראשית הקישו אפס וסולמית")
-                        // מתיר אפס, מתיר כוכבית, ואנחנו נמיר כוכבית לסלש בפונקציית העזר שלנו 
-                        // מקסימום 20, מינימום 1
-                        .setReadDigitsAdvanced("TargetFolderDefault", 20, 1, 15, true, true, true);
+    .addFile(`${TEMP_FOLDER}/${ApiCallId}_tts`)
+    .addText("הקובץ הושמע בהצלחה כעת נעבור לשמירת הקובץ במערכת")
+    .addText("נא הקישו את מספר השלוחה לשמירה למעבר בין שלוחות פנימיות הקישו כוכבית ובסיום הקישו סולמית")
+    .addText("לשמירה בתיקייה הראשית הקישו אפס וסולמית")
+    // שינוי הפרמטר הלפני אחרון ל-false מאפשר הקשת כוכבית במערכת
+    .setReadDigitsAdvanced("TargetFolderDefault", 20, 1, 15, true, false, true);
+
+// תיקון סוג הקלט ל-Alpha כדי שימות המשיח תאפשר קליטת כוכביות בתוך ה-Read
+responseBuilder.params[2] = "Alpha";
                 }
                 break;
 
-            case 3:
+
+                case 3:
                 // ====================================================================
-                // שלב 4: הלקוח (הוותיק) נשאל האם הוא מעוניין בעותק נוסף
+                // שלב 3 מעודכן: קליטת השלוחה ומעבר לבחירת סוג השמירה (רגיל או הודעת מערכת)
                 // ====================================================================
-                if (query.WantCopySave === "1") {
+                let folderCheckInput = query.TargetFolderDefault;
+                if (folderCheckInput === undefined) {
+                    responseBuilder = new YemotCommandBuilder("go_to_folder").addGoToFolder("/");
+                    break;
+                }
+                
+                // מעבר לתפריט בחירה: 1 לקובץ רגיל, 2 להודעת מערכת
+                responseBuilder = new YemotCommandBuilder("read")
+                    .addText("לשמירת השמע כקובץ רגיל בשלוחה הקישו 1 לשמירה כהודעת מערכת בשלוחה זו הקישו 2")
+                    .setReadDigitsAdvanced("SaveTypeChoice", 1, 1, 10, true, false, false);
+                break;
+
+            case 301:
+                // ====================================================================
+                // שלב 301: ניתוב לפי בחירת המשתמש
+                // ====================================================================
+                if (query.SaveTypeChoice === "1") {
+                    // אם נבחר קובץ רגיל - ממשיכים לשלב 4 המקורי (שמירה רגילה)
+                    // אנו מזריקים את משתנה המצב הבא ישירות ומדלגים בצורה יזומה לשלב שמירה
+                    let targetFolder = query.TargetFolderDefault === "0" ? "" : query.TargetFolderDefault;
+                    const cleanFolder = cleanAndSanitizeFolder(targetFolder);
+                    const ttsForSave = await yemot.downloadFile(`ivr2:${TEMP_FOLDER}/${ApiCallId}_tts.wav`);
+                    const seqFileName = await yemot.getNextSequenceFileName(cleanFolder || "/");
+                    
+                    const uploadPath = cleanFolder ? `ivr2:/${cleanFolder}/${seqFileName}.wav` : `ivr2:/${seqFileName}.wav`;
+                    await yemot.uploadFile(uploadPath, ttsForSave);
+
                     responseBuilder = new YemotCommandBuilder("read")
-                        .addText("נא הקישו את מספר השלוחה עבור העותק הנוסף ובסיום הקישו סולמית")
-                        .addText("לשמירה בתיקייה הראשית הקישו אפס וסולמית")
-                        .setReadDigitsAdvanced("TargetFolderCopy", 20, 1, 15, true, true, true);
-                } else if (query.WantCopySave === "2") {
-                    responseBuilder = new YemotCommandBuilder("id_list_message").addText("תודה ולהתראות").addGoToFolder("/");
-                } else {
+                        .addText(`הקובץ נשמר בהצלחה כקובץ מספר ${seqFileName}`)
+                        .addText("האם תרצו להגדיר שלוחה זו כברירת המחדל לשמירות הבאות לאישור הקישו 1 לסיום הקישו 2")
+                        .setReadDigitsAdvanced("SetDefaultChoice", 1, 1, 10, true, false, false);
+                } 
+                else if (query.SaveTypeChoice === "2") {
+                    // אם נבחרה הודעת מערכת - מבקשים 4 ספרות של מספר ההודעה
                     responseBuilder = new YemotCommandBuilder("read")
-                        .addText("בחירה לא חוקית לאישור עותק הקישו 1 לביטול הקישו 2")
-                        .setReadDigitsAdvanced("WantCopySave", 1, 1, 10, true, false, false);
+                        .addText("אנא הקישו את מספר הודעת המערכת בארבע ספרות ובסיום הקישו סולמית")
+                        .setReadDigitsAdvanced("SystemMessageNumber", 4, 4, 10, true, false, false);
+                } 
+                else {
+                    responseBuilder = new YemotCommandBuilder("read")
+                        .addText("בחירה לא חוקית לשמירה כקובץ רגיל הקישו 1 להודעת מערכת הקישו 2")
+                        .setReadDigitsAdvanced("SaveTypeChoice", 1, 1, 10, true, false, false);
                 }
                 break;
+
+            case 302:
+                // ====================================================================
+                // שלב 302: שמירת הקובץ כהודעת מערכת MXXXX
+                // ====================================================================
+                let msgNumber = query.SystemMessageNumber;
+                if (!msgNumber || msgNumber.length !== 4) {
+                    responseBuilder = new YemotCommandBuilder("read")
+                        .addText("מספר הודעה לא תקין אנא הקישו ארבע ספרות בדיוק")
+                        .setReadDigitsAdvanced("SystemMessageNumber", 4, 4, 10, true, false, false);
+                    break;
+                }
+
+                let targetSystemFolder = query.TargetFolderDefault === "0" ? "" : query.TargetFolderDefault;
+                const cleanSystemFolder = cleanAndSanitizeFolder(targetSystemFolder);
+                const ttsBufferForSystem = await gemini.downloadFile(`ivr2:${TEMP_FOLDER}/${ApiCallId}_tts.wav`);
+                
+                // הרכבת שם הקובץ עם האות M בתחילתו
+                const systemFileName = `M${msgNumber}.wav`;
+                const systemUploadPath = cleanSystemFolder ? `ivr2:/${cleanSystemFolder}/${systemFileName}` : `ivr2:/${systemFileName}`;
+                
+                // העלאת הקובץ לימות המשיח
+                await yemot.uploadFile(systemUploadPath, ttsBufferForSystem);
+
+                responseBuilder = new YemotCommandBuilder("id_list_message")
+                    .addText(`הקובץ נשמר בהצלחה כהודעת מערכת ${systemFileName} בשלוחה המבוקשת`)
+                    .addGoToFolder("/");
+                break;
+            
 
             case 4:  // שמירה רגילה
             case 55: // שמירת עותק
@@ -401,6 +466,8 @@ module.exports = async (req, res) => {
             if (query.VoiceGender) yemotFinalResponse += `&api_add_98=VoiceGender=${query.VoiceGender}`;
             if (query.VoiceIndex) yemotFinalResponse += `&api_add_97=VoiceIndex=${query.VoiceIndex}`;
             if (query.TargetFolderDefault) yemotFinalResponse += `&api_add_96=TargetFolderDefault=${query.TargetFolderDefault}`;
+            if (query.SaveTypeChoice) yemotFinalResponse += `&api_add_95=SaveTypeChoice=${query.SaveTypeChoice}`;
+            if (query.SystemMessageNumber) yemotFinalResponse += `&api_add_94=SystemMessageNumber=${query.SystemMessageNumber}`;
         }
 
         res.setHeader('Content-Type', 'text/plain; charset=utf-8');
