@@ -316,15 +316,15 @@ else if (query.UserAudioRecord !== undefined) state = 100;
 
 // עקיפה ידנית ומדויקת של פרמטרי ימות המשיח למניעת שגיאת המינימום ותמיכה בכוכביות:
 responseBuilder.params = [
-    "TargetFolderDefault", // שם המשתנה שיחזור לשרת
-    "no",                  // ללא הקלטה עצמית
-    "Digits",              // סוג קלט ספרות (מאפשר לסולמית לסיים את השיחה!)
-    "20",                  // מקסימום 20 תווים/ספרות
-    "1",                   // מינימום ספרה אחת
-    "15",                  // 15 שניות המתנה להקשה
-    "No",                  // PlaybackType=No (מונע מהמערכת להגיד "לאישור הקישו 1")
-    "no",                  // חסימת מקש כוכבית = no (כלומר: מאפשר ומקבל מקש כוכבית!)
-    "no"                   // חסימת מקש סולמית = no (כלומר: מאפשר ומקבל מקש סולמית כסיום!)
+    "TargetFolderDefault", // שם משתנה
+    "no",                  // לא להשתמש בקיים
+    "phone",               // מאפשר כוכביות
+    "20",                  // מקסימום תווים
+    "1",                   // מינימום
+    "15",                  // timeout
+    "No",                  // בלי "לאישור הקישו 1"
+    "no",                  // לא לחסום *
+    "no"                   // לא לחסום #
 ];
                 }
                 break;
@@ -383,8 +383,8 @@ responseBuilder.params = [
                 // ====================================================================
                 // שלב 302: שמירת הקובץ כהודעת מערכת MXXXX
                 // ====================================================================
-                let msgNumber = query.SystemMessageNumber;
-                if (!msgNumber || msgNumber.length !== 4) {
+                let msgNumber = (query.SystemMessageNumber || "").replace(/#/g, "");
+                if (!/^\d{4}$/.test(msgNumber)) {
                     responseBuilder = new YemotCommandBuilder("read")
                         .addText("מספר הודעה לא תקין אנא הקישו ארבע ספרות בדיוק")
                         .setReadDigitsAdvanced("SystemMessageNumber", 4, 4, 10, true, false, false);
@@ -393,7 +393,7 @@ responseBuilder.params = [
 
                 let targetSystemFolder = query.TargetFolderDefault === "0" ? "" : query.TargetFolderDefault;
                 const cleanSystemFolder = cleanAndSanitizeFolder(targetSystemFolder);
-                const ttsBufferForSystem = await gemini.downloadFile(`ivr2:${TEMP_FOLDER}/${ApiCallId}_tts.wav`);
+                const ttsBufferForSystem = await yemot.downloadFile(`ivr2:${TEMP_FOLDER}/${ApiCallId}_tts.wav`);
                 
                 // הרכבת שם הקובץ עם האות M בתחילתו
                 const systemFileName = `M${msgNumber}.wav`;
