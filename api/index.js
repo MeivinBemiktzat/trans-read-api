@@ -59,24 +59,28 @@ class YemotCommandBuilder {
      * מבוסס על מבנה מדויק של 9 פרמטרים.
      * 1:שם, 2:שימוש בקיים(no), 3:סוג(Digits), 4:מקסימום, 5:מינימום, 6:זמן, 7:הקראה(No), 8:חסימת כוכבית, 9:חסימת אפס.
      */
-    setReadDigitsAdvanced(varName, maxDigits, minDigits, timeout, disableConfirmation = true, blockAsterisk = true, allowZero = false) {
-        const playType = disableConfirmation ? "NoApproval" : "Digits"; // No (n גדולה, o קטנה) מבטל "הקשת X"
-        const blockStar = blockAsterisk ? "yes" : "no";
-        const blockZero = allowZero ? "no" : "yes"; // אם allowZero הוא true, נגיד no לחסימה
+    setReadDigitsAdvanced(
+    varName,
+    maxDigits,
+    minDigits,
+    timeout,
+    disableConfirmation = true,
+    allowAsterisk = false
+) {
 
-        this.params =[
-            varName,               // 1. משתנה
-            "no",                  // 2. שימוש בקיים
-            "Digits",              // 3. סוג
-            maxDigits.toString(),  // 4. מקסימום 
-            minDigits.toString(),  // 5. מינימום
-            timeout.toString(),    // 6. זמן המתנה
-            playType,              // 7. צורת השמעה (No) מונע "לאישור הקישו 1"
-            blockStar,             // 8. חסימת כוכבית
-            blockZero              // 9. חסימת אפס
-        ];
-        return this;
-    }
+    this.params = [
+        varName,                    // שם משתנה
+        "no",                       // לא להשתמש בקיים
+        maxDigits.toString(),       // מקסימום
+        minDigits.toString(),       // מינימום
+        timeout.toString(),         // timeout
+        "Digits",                   // סוג
+        disableConfirmation ? "no" : "yes", // אישור
+        allowAsterisk ? "yes" : "no" // כוכבית
+    ];
+
+    return this;
+}
 
     /**
      * הגדרת קלט הקלטה (Record). מפעיל את התפריט הרשמי של ימות המשיח.
@@ -316,15 +320,14 @@ else if (query.UserAudioRecord !== undefined) state = 100;
 
 // עקיפה ידנית ומדויקת של פרמטרי ימות המשיח למניעת שגיאת המינימום ותמיכה בכוכביות:
 responseBuilder.params = [
-    "TargetFolderDefault",
-    "no",
-    "Tap",
-    "20",
-    "1",
-    "15",
-    "Digits",
-    "yes",
-    "no"
+    "TargetFolderDefault", // שם משתנה
+    "no",                  // לא להשתמש בקיים
+    "20",                  // מקסימום
+    "1",                   // מינימום
+    "15",                  // timeout
+    "Digits",              // סוג
+    "yes",                 // כן לבקש אישור
+    "yes"                  // לאפשר כוכבית
 ];
                 }
                 break;
