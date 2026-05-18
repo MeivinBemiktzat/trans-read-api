@@ -60,7 +60,7 @@ class YemotCommandBuilder {
      * 1:שם, 2:שימוש בקיים(no), 3:סוג(Digits), 4:מקסימום, 5:מינימום, 6:זמן, 7:הקראה(No), 8:חסימת כוכבית, 9:חסימת אפס.
      */
     setReadDigitsAdvanced(varName, maxDigits, minDigits, timeout, disableConfirmation = true, blockAsterisk = true, allowZero = false) {
-        const playType = disableConfirmation ? "No" : "Digits"; // No (n גדולה, o קטנה) מבטל "הקשת X"
+        const playType = disableConfirmation ? "NoApproval" : "Digits"; // No (n גדולה, o קטנה) מבטל "הקשת X"
         const blockStar = blockAsterisk ? "yes" : "no";
         const blockZero = allowZero ? "no" : "yes"; // אם allowZero הוא true, נגיד no לחסימה
 
@@ -316,15 +316,15 @@ else if (query.UserAudioRecord !== undefined) state = 100;
 
 // עקיפה ידנית ומדויקת של פרמטרי ימות המשיח למניעת שגיאת המינימום ותמיכה בכוכביות:
 responseBuilder.params = [
-    "TargetFolderDefault", // שם משתנה
-    "no",                  // לא להשתמש בקיים
-    "phone",               // מאפשר כוכביות
-    "20",                  // מקסימום תווים
-    "1",                   // מינימום
-    "15",                  // timeout
-    "No",                  // בלי "לאישור הקישו 1"
-    "no",                  // לא לחסום *
-    "no"                   // לא לחסום #
+    "TargetFolderDefault",
+    "no",
+    "Tap",
+    "20",
+    "1",
+    "15",
+    "Digits",
+    "yes",
+    "no"
 ];
                 }
                 break;
