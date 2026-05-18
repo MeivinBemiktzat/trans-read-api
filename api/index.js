@@ -152,7 +152,7 @@ function cleanAndSanitizeFolder(rawPath) {
 }
 
 function cleanupEmptyQueryVariables(query) {
-    const keys =["UserAudioRecord", "VoiceGender", "VoiceIndex", "TargetFolderDefault", "TargetFolderCopy", "SetDefaultChoice", "WantCopySave"];
+    const keys =["UserAudioRecord", "VoiceGender", "VoiceIndex", "TargetFolderDefault", "TargetFolderCopy", "WantCopySave"];
     for (const key of keys) {
         if (query[key] === "") delete query[key];
     }
@@ -188,7 +188,6 @@ module.exports = async (req, res) => {
         
         // --- ניהול שלבים (State Machine) מעודכן עם תמיכה בהודעות מערכת ---
 let state = 0;
-if (query.SetDefaultChoice !== undefined) state = 5;
 else if (query.TargetFolderCopy !== undefined) state = 55;
 else if (query.WantCopySave !== undefined) state = 4;
 if (query.SystemMessageNumber !== undefined) state = 302; // שלב שמירת הודעת מערכת סופית
