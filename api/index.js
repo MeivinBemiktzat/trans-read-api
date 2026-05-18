@@ -69,22 +69,19 @@ class YemotCommandBuilder {
     allowZero = true
 ) {
 
-    // בימות: yes = לחסום
-    // no = לא לחסום
-
     const blockAsterisk = allowAsterisk ? "no" : "yes";
     const blockZero = allowZero ? "no" : "yes";
 
     this.params = [
-        varName,                 // 1
-        "no",                    // 2
-        "digits",                // 3  !!! קטן ולא Digits
-        maxDigits.toString(),    // 4
-        minDigits.toString(),    // 5
-        timeout.toString(),      // 6
-        disableConfirmation ? "no" : "yes", // 7
-        blockAsterisk,           // 8
-        blockZero                // 9
+        varName,
+        "no",
+        "digits",
+        maxDigits.toString(),
+        minDigits.toString(),
+        timeout.toString(),
+        disableConfirmation ? "No" : "yes",
+        blockAsterisk,
+        blockZero
     ];
 
     return this;
@@ -290,7 +287,7 @@ else if (query.UserAudioRecord !== undefined) {
                 responseBuilder.addText("ובסיום הקישו סולמית");
 
                 // מקסימום 2, מינימום 2. הלקוח מקיש "01" ועף הלאה!
-                responseBuilder.setReadDigitsAdvanced("VoiceIndex", 2, 2, 15, true, false, false);
+                responseBuilder.setReadDigitsAdvanced("VoiceIndex", 2, 1, 15, true, false, false);
                 break;
 
             case 2:
@@ -351,9 +348,9 @@ responseBuilder.params = [
     "20",
     "1",
     "15",
+    "No",
     "no",
-    "no",
-    "no"
+    "yes"
 ];
                 }
                 break;
