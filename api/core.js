@@ -298,55 +298,56 @@ class GeminiManager {
      * המודל מתבקש להחזיר הוראת במאי בסוגריים עגולים (למשל: "(בשמחה)")
      */
     async transcribeAudioWithEmotion(audioBuffer) {
-        TelemetryLogger.info("GeminiManager", "transcribeAudioWithEmotion", "פתיחת תהליך תמלול וזיהוי רגש...");
-        const timer = TelemetryLogger.startTimer();
+    TelemetryLogger.info("GeminiManager", "transcribeAudioWithEmotion", "פתיחת תהליך תמלול וזיהוי רגש...");
+    const timer = TelemetryLogger.startTimer();
+    
+    const enhancedBuffer = AudioProcessor.enhanceWavAudio(audioBuffer, 4.5, 350);
+    const base64Audio = enhancedBuffer.toString('base64');
+    
+    const operation = async () => {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite-preview:generateContent?key=${this._getRotateKey()}`;
+        const options = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
         
-        const enhancedBuffer = AudioProcessor.enhanceWavAudio(audioBuffer, 4.5, 350);
-        const base64Audio = enhancedBuffer.toString('base64');
+        // פרומפט מחמיר במיוחד למניעת שיבושים והמצאות
+        const prompt = `אתה מערכת לתמלול פונטי ומדויק ביותר של קבצי שמע בעברית (Verbatim Transcription). 
+תפקידך לתמלל מילה במילה בדיוק מוחלט את מה שנאמר בקובץ האודיו, ללא שום שינוי, ללא תיקון שגיאות דקדוק של הדובר, וללא הוספת מילים שלא נאמרו. בנוסף, זהה את טון הדיבור והאווירה של הדובר והוסף הנחיית במאי קצרה באנגלית בסוגריים עגולים בתחילת הטקסט.
+
+חוקי ברזל חמורים - אי עמידה בהם תוביל לכישלון:
+1. אל תמציא, אל תנחש ואל תשלים מילים מהקשר המשפט אם הן לא נאמרו במפורש (אפס הוזיות ואפס המצאות).
+2. אם יש רעשי רקע, גמגומים או מילים לא ברורות, אל תנסה לפרש אותן בצורה הגיונית, פשוט תמלל אך ורק את מה ששמעת באופן וודאי או התעלם מהן לחלוטין.
+3. הפלט חייב להכיל אך ורק את הסוגריים עם טון הדיבור ולאחריו התמלול הנקי. 
+4. אל תוסיף שום מילות פתיחה (כמו "הנה התמלול"), אל תשתמש בסימון Markdown כמו כוכביות (**).
+
+דוגמה לפלט תקין:
+(Speaking in a calm and clear tone) שלום, הגעתם למערכת הטלפונית`;
         
-        const operation = async () => {
-            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite-preview:generateContent?key=${this._getRotateKey()}`;
-            const options = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
-            
-            // הוראה מחמירה לג'מיני - ללא הזיות, רק תמלול נקי עם סוגריים לטון.
-            const prompt = `אתה מערכת לתמלול קול. תמלל את קובץ האודיו לעברית, וזהה את האווירה, המהירות וטון הדיבור של הדובר מתוך הקול שלו.
-הוסף בתחילת כל משפט או קטע טקסט הנחיית במאי באנגלית בתוך סוגריים עגולים בלבד.
+        const postData = JSON.stringify({
+            contents: [{
+                parts:[
+                    { text: prompt },
+                    { inlineData: { mimeType: "audio/wav", data: base64Audio } }
+                ]
+            }],
+            // הגדרה קריטית: הטמפרטורה מאפסת את היצירתיות ומאלצת את המודל להיצמד לעובדות בלבד
+            generationConfig: {
+                temperature: 0.0
+            }
+        });
 
-דוגמאות לפלט חוקי:
-(Speaking in a very excited and happy tone) שלום כולם!
-(Speaking in a calm, slow and serious tone) אני לא מסכים עם זה.
+        const response = await HttpClient.request(url, options, postData);
+        return JSON.parse(response.body.toString('utf8'));
+    };
 
-חוקים מחייבים - אי עמידה בהם תוביל לכישלון:
-1. כתוב אך ורק את הטקסט הסופי עם הסוגריים.
-2. אל תוסיף שום מילות פתיחה (כמו "הנה התמלול").
-3. אל תשתמש בסימון Markdown כמו כוכביות (**).
-4. תמלל במדויק את הנאמר. אם יש שתיקה התעלם ממנה.
-5. אל תמציא מילים שלא נאמרו.`;
-            
-            const postData = JSON.stringify({
-                contents: [{
-                    parts:[
-                        { text: prompt },
-                        { inlineData: { mimeType: "audio/wav", data: base64Audio } }
-                    ]
-                }]
-            });
-
-            const response = await HttpClient.request(url, options, postData);
-            return JSON.parse(response.body.toString('utf8'));
-        };
-
-        const result = await RetryHandler.executeWithBackoff(operation);
-        TelemetryLogger.endTimer("GeminiManager", "transcribeAudioWithEmotion", timer);
-        
-        if (result && result.candidates && result.candidates[0].content.parts[0].text) {
-            let finalText = result.candidates[0].content.parts[0].text.trim();
-            // ניקוי המצאות AI מוכרות
-            finalText = finalText.replace(/^הנה התמלול:?\s*/i, "").replace(/\*\*/g, "");
-            return finalText;
-        }
-        throw new GeminiApiError("Gemini returned an invalid STT response.", 200, JSON.stringify(result));
+    const result = await RetryHandler.executeWithBackoff(operation);
+    TelemetryLogger.endTimer("GeminiManager", "transcribeAudioWithEmotion", timer);
+    
+    if (result && result.candidates && result.candidates[0].content.parts[0].text) {
+        let finalText = result.candidates[0].content.parts[0].text.trim();
+        finalText = finalText.replace(/^הנה התמלול:?\s*/i, "").replace(/\*\*/g, "");
+        return finalText;
     }
+    throw new GeminiApiError("Gemini returned an invalid STT response.", 200, JSON.stringify(result));
+}
 
     /**
      * TTS חכם: מקבל את הטקסט העשיר שכולל את תגית הרגש בסוגריים עגולים.
