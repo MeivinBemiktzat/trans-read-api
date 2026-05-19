@@ -2,7 +2,7 @@
  * @file api/index.js
  * @version 19.0.0 (Ultimate Enterprise Edition)
  * @description מודול IVR חכם המחבר את מערכת הטלפוניה של "ימות המשיח" למודלי ה-AI של גוגל (Gemini).
- * 
+ *
  * 1. סידור מדויק של פרמטרי פקודת Read כדי למנוע את שגיאת "לא הקשתם מינימום".
  * 2. הסרה מוחלטת של "לאישור הקישו 1" על ידי הזנת "No" בפרמטר השביעי (PlaybackType).
  * 3. תפריט הקלטה מקורי של ימות (1 שמיעה, 2 אישור) הוחזר לפעולה.
@@ -59,28 +59,32 @@ class YemotCommandBuilder {
      * מבוסס על מבנה מדויק של 9 פרמטרים.
      * 1:שם, 2:שימוש בקיים(no), 3:סוג(Digits), 4:מקסימום, 5:מינימום, 6:זמן, 7:הקראה(No), 8:חסימת כוכבית, 9:חסימת אפס.
      */
+    /**
+     * פונקציה חכמה למניעת בקשות אישור וטיפול בשגיאות מינימום/מקסימום.
+     * מבוסס על מבנה מדויק ומעודכן לפי תקן ימות המשיח.
+     */
     setReadDigitsAdvanced(
-    varName,
-    maxDigits,
-    minDigits,
-    timeout,
-    disableConfirmation = true,
-    allowAsterisk = false
-) {
+        varName,
+        maxDigits,
+        minDigits,
+        timeout,
+        disableConfirmation = true,
+        allowAsterisk = false
+    ) {
+        this.params = [
+            varName,                                   // 1. שם המשתנה
+            "no",                                      // 2. שימוש בקיים
+            "Digits",                                  // 3. סוג הקלט
+            minDigits.toString(),                      // 4. מינימום ספרות
+            maxDigits.toString(),                      // 5. מקסימום ספרות
+            timeout.toString(),                        // 6. זמן המתנה לספרה הבאה
+            disableConfirmation ? "no" : "yes",       // 7. סוג הקראה (no = ללא בקשת אישור מובנית)
+            allowAsterisk ? "no" : "yes",              // 8. חסימת כוכבית (no = מאפשר כוכבית)
+            "no"                                       // 9. חסימת אפס (no = מאפשר אפס)
+        ];
 
-    this.params = [
-        varName,                                   // 1
-        "no",                                      // 2
-        maxDigits.toString(),                      // 3
-        minDigits.toString(),                      // 4
-        timeout.toString(),                        // 5
-        "Digits",                                  // 6
-        disableConfirmation ? "no" : "yes",       // 7
-        allowAsterisk ? "no" : "yes"              // 8
-    ];
-
-    return this;
-}
+        return this;
+    }
 
     /**
      * הגדרת קלט הקלטה (Record). מפעיל את התפריט הרשמי של ימות המשיח.
@@ -200,8 +204,11 @@ else if (query.TargetFolderCopy !== undefined) {
 else if (query.WantCopySave !== undefined) {
     state = 4;
 }
+else if (query.FolderApproved !== undefined) {
+    state = 3; // המאזין ענה על תפריט האישור של השלוחה
+}
 else if (query.TargetFolderDefault !== undefined) {
-    state = 3;
+    state = 25; // שלב חדש: המאזין הקיש שלוחה, כעת נעביר אותו לאישור מותאם אישית עם ביפים
 }
 else if (query.VoiceIndex !== undefined) {
     state = 2;
@@ -349,20 +356,59 @@ responseBuilder
                 break;
 
 
-                case 3:
+                case 25:
                 // ====================================================================
-                // שלב 3 מעודכן: קליטת השלוחה ומעבר לבחירת סוג השמירה (רגיל או הודעת מערכת)
+                // שלב 25: אישור השלוחה שהוקשה בהתאמה אישית (החלפת כוכבית בביפ M1006)
                 // ====================================================================
+                let folderInput = query.TargetFolderDefault || "";
+                responseBuilder = new YemotCommandBuilder("read");
+                responseBuilder.addText("הקשתם שלוחה");
+                
+                if (folderInput === "0" || folderInput === "") {
+                    responseBuilder.addText("הראשית");
+                } else {
+                    // פירוק נתיב השלוחות לפי תו הכוכבית כדי להזריק ביפ ביניהן
+                    const parts = folderInput.split('*');
+                    for (let i = 0; i < parts.length; i++) {
+                        if (parts[i].length > 0) {
+                            responseBuilder.addText(parts[i]);
+                        }
+                        // אם זה לא האיבר האחרון, נשמיע את קובץ ה"ביפ" של המערכת
+                        if (i < parts.length - 1) {
+                            responseBuilder.addFile("M1006"); 
+                        }
+                    }
+                }
+                
+                responseBuilder.addText("לאישור הקישו 1 לשינוי הקישו 2");
+                // הגדרת קלט של ספרה אחת, ללא אישור מובנה נוסף
+                responseBuilder.setReadDigitsAdvanced("FolderApproved", 1, 1, 10, true, false);
+                break;
+
+            case 3:
+                // ====================================================================
+                // שלב 3 מעודכן: בדיקת אישור השלוחה ומעבר לבחירת סוג השמירה
+                // ====================================================================
+                if (query.FolderApproved === "2") {
+                    // המאזין ביקש לשנות את השלוחה - נבקש ממנו להקיש אותה מחדש
+                    responseBuilder = new YemotCommandBuilder("read")
+                        .addText("נא הקישו שוב את מספר השלוחה לשמירה ובסיום הקישו סולמית")
+                        .addText("לשמירה בתיקייה הראשית הקישו אפס וסולמית");
+                    
+                    responseBuilder.setReadDigitsAdvanced("TargetFolderDefault", 20, 1, 15, true, true);
+                    break;
+                }
+
                 let folderCheckInput = query.TargetFolderDefault;
                 if (folderCheckInput === undefined) {
                     responseBuilder = new YemotCommandBuilder("go_to_folder").addGoToFolder("/");
                     break;
                 }
                 
-                // מעבר לתפריט בחירה: 1 לקובץ רגיל, 2 להודעת מערכת
+                // מעבר לתפריט בחירה המקורי שלך: 1 לקובץ רגיל, 2 להודעת מערכת
                 responseBuilder = new YemotCommandBuilder("read")
                     .addText("לשמירת השמע כקובץ רגיל בשלוחה הקישו 1 לשמירה כהודעת מערכת בשלוחה זו הקישו 2")
-                    .setReadDigitsAdvanced("SaveTypeChoice", 1, 1, 10, true, false, false);
+                    .setReadDigitsAdvanced("SaveTypeChoice", 1, 1, 10, true, false);
                 break;
 
             case 301:
