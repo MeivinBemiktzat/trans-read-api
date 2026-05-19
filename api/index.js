@@ -242,8 +242,8 @@ module.exports = async (req, res) => {
                 // שלב 0: פתיח המערכת ובקשת הקלטה.
                 // ====================================================================
                 responseBuilder = new YemotCommandBuilder("read")
-                    .addText("ברוכים הבאים למחולל ההקראות החכם")
-                    .addText("הקליטו את הטקסט שברצונכם להקריא ולאחר מכן הקישו סולמית")
+                    .addText("אנא הקליטו את הודעתכם לאחר הצליל")
+                    .addText("בסיום הקישו סולמית")
                     .setRecordInput("UserAudioRecord", TEMP_FOLDER, `${ApiCallId}_main`);
                 break;
 
@@ -288,7 +288,7 @@ module.exports = async (req, res) => {
                     await yemot.uploadFile(finalPath, ttsBuffer);
 
                     responseBuilder = new YemotCommandBuilder("id_list_message")
-                        .addText("ההקראה הופקה ונשמרה בהצלחה בשלוחת ברירת המחדל שלכם תודה ולהתראות")
+                        .addText("ההקראה נשלחה לבדיקה, היא תעלה למערכת בזמן הקרוב")
                         .addGoToFolder(defaultSaveFolderConfig);
                 } else {
                     // ================================================================
