@@ -64,27 +64,26 @@ class YemotCommandBuilder {
      * מבוסס על מבנה מדויק ומעודכן לפי תקן ימות המשיח.
      */
     setReadDigitsAdvanced(
-        varName,
-        maxDigits,
-        minDigits,
-        timeout,
-        disableConfirmation = true,
-        allowAsterisk = false
-    ) {
-        this.params = [
-            varName,                                   // 1. שם המשתנה
-            "no",                                      // 2. שימוש בקיים
-            "Digits",                                  // 3. סוג הקלט
-            minDigits.toString(),                      // 4. מינימום ספרות
-            maxDigits.toString(),                      // 5. מקסימום ספרות
-            timeout.toString(),                        // 6. זמן המתנה לספרה הבאה
-            disableConfirmation ? "no" : "yes",       // 7. סוג הקראה (no = ללא בקשת אישור מובנית)
-            allowAsterisk ? "no" : "yes",              // 8. חסימת כוכבית (no = מאפשר כוכבית)
-            "no"                                       // 9. חסימת אפס (no = מאפשר אפס)
-        ];
+    varName,
+    maxDigits,
+    minDigits,
+    timeout,
+    disableConfirmation = true,
+    allowAsterisk = false
+) {
+    this.params = [
+        varName,                                   // 1. שם משתנה
+        "no",                                      // 2. שימוש בקיים
+        "Digits",                                  // 3. סוג הקלט (חובה שיהיה כאן!)
+        maxDigits.toString(),                      // 4. מקסימום ספרות
+        minDigits.toString(),                      // 5. מינימום ספרות
+        timeout.toString(),                        // 6. זמן המתנה בשניות
+        disableConfirmation ? "no" : "yes",       // 7. סוג הקראה (no מסיר לחלוטין את "לאישור הקישו 1")
+        allowAsterisk ? "no" : "yes"              // 8. חסימת כוכבית (no מאפשר להקיש כוכבית)
+    ];
 
-        return this;
-    }
+    return this;
+}
 
     /**
      * הגדרת קלט הקלטה (Record). מפעיל את התפריט הרשמי של ימות המשיח.
