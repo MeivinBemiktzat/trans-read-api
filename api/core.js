@@ -301,16 +301,13 @@ class GeminiManager {
     /**
      * STT חכם: מתמלל את האודיו שהתקבל מהטלפון
      */
-    /**
-     * STT חכם ומדויק באמצעות המודל הנדרש בלבד!
-     */
     async transcribeAudioWithEmotion(audioBuffer) {
         TelemetryLogger.info("GeminiManager", "transcribeAudio", "פתיחת תהליך תמלול");
         const timer = TelemetryLogger.startTimer();
         
         const operation = async () => {
             const base64Audio = audioBuffer.toString('base64');
-            // שימוש בלעדי וקשיח במודל gemini-3.1-flash-lite
+            // קיבוע קשיח למודל המבוקש בלבד!
             const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${this._getRotateKey()}`;
             const options = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
             const prompt = `תמלל במדויק מילה במילה את מה שנאמר בהקלטה זו. אל תוסיף מילים משלך, אל תתקן דקדוקית, ואל תרשום שום דבר פרט לתמלול הנקי (בלי כוכביות, בלי סוגריים). הטקסט שתומלל:`;
@@ -333,14 +330,14 @@ class GeminiManager {
     }
 
     /**
-     * TTS מולטימודלי איכותי באמצעות המודל הנדרש בלבד!
+     * TTS מולטימודלי באמצעות Gemini Native Audio
      */
     async generateSpeech(text, voiceName) {
         TelemetryLogger.info("GeminiManager", "generateSpeech", `מייצר דיבור באמצעות Gemini Audio, קול: ${voiceName}`);
         const timer = TelemetryLogger.startTimer();
         
         const operation = async () => {
-            // שימוש בלעדי וקשיח במודל gemini-2.5-flash-preview-tts
+            // קיבוע קשיח למודל ההקראה הייעודי המבוקש בלבד!
             const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${this._getRotateKey()}`;
             const options = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
             
