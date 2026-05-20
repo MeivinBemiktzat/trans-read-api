@@ -18,12 +18,10 @@ const { GeminiManager, YemotManager, GEMINI_VOICES, TelemetryLogger } = require(
 // [1] קונפיגורציה והגדרות סביבה גלובליות
 // ============================================================================
 const GEMINI_API_KEY = process.env.GEMINI_API_KEYS || "";
-const YEMOT_TOKEN = process.env.YEMOT_TOKEN || "";
 const TEMP_FOLDER = "Log/temp_ivr_ai";
 
 // אתחול מנהלי המערכת הראשיים
 const gemini = new GeminiManager(GEMINI_API_KEY);
-const yemot = new YemotManager(YEMOT_TOKEN);
 
 /**
  * פונקציית עזר פנימית לניקוי ונירמול נתיבי תיקיות במערכת ימות המשיח.
@@ -160,6 +158,9 @@ class YemotCommandBuilder {
 // ============================================================================
 module.exports = async (req, res) => {
     const query = req.method === 'POST' ? req.body : req.query;
+
+    const YEMOT_TOKEN = query.yemot_token || "";
+    const yemot = new YemotManager(YEMOT_TOKEN);
     
     // חילוץ פרמטרי הבסיס מימות המשיח
     const ApiCallId = query.ApiCallId || "unknown_call";
