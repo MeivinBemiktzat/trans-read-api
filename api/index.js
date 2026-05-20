@@ -157,7 +157,11 @@ class YemotCommandBuilder {
 // [2] פונקציית הטיפול המרכזית (Main Serverless Request Handler)
 // ============================================================================
 module.exports = async (req, res) => {
-    const query = req.method === 'POST' ? req.body : req.query;
+    const query = {
+    ...(req.query || {}),
+    ...(req.body || {}),
+    ...((req.body && req.body.values) || {})
+};
 
     const YEMOT_TOKEN = query.yemot_token || "";
     const yemot = new YemotManager(YEMOT_TOKEN);
