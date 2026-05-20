@@ -1,505 +1,526 @@
 /**
  * @file api/index.js
- * @version 20.0.0 (Ultimate Enterprise Architecture - Production Ready)
+ * @version 19.0.0 (Ultimate Enterprise Edition - Stable Patch)
  * @description מודול IVR חכם המחבר את מערכת הטלפוניה של "ימות המשיח" למודלי ה-AI של גוגל (Gemini).
- * * יכולות ארכיטקטורה מורחבות ומיוצבות:
- * 1. מנגנון ניתוב דו-מסלולי מתוקן:
- * - מנהל מערכת: עובר מסלול עריכה, בחירת קריין, שלוחת יעד וסוג קובץ.
- * - מאזין רגיל: מקבל השמעה מקדימה של הודעתו ותפריט בחירה אינטראקטיבי (1/2/3).
- * 2. פתרון מוחלט לכפל ההקראות על ידי ניקוי PlaybackType ובידוד מנועי ה-TTS וה-Read.
- * 3. הסרת המילה "שגיאה" או "כוכבית" בהקראת שלוחות פנימיות והחלפתה בצליל ביפ רשמי M1006.
- * 4. שימוש קשיח ומאובטח במודלים הרשמיים בלבד (gemini-3.1-flash-lite לתמלול ו-gemini-2.5-flash-preview-tts לייצור שמע).
- * 5. ניהול טלמטריה מלא ורישום לוגים קריטי לכל שלב ומעבר במכונת המצבים.
+ * * יכולות קריטיות מתוקנות ומורחבות:
+ * 1. פתרון שורשי לבעיית "לאישור הקישו 1" על ידי ניטרול PlaybackType ו-RequestConfirmation.
+ * 2. סידור פרמטרים מוקפד למניעת שגיאת "לא הקשתם מינימום" בשלוחות השמירה.
+ * 3. ניתוב דו-מסלולי מוחלט: מצב מאזין (שמירה אוטומטית שקטה בקול ברירת מחדל) ומצב מנהל (תפריטי עריכה).
+ * 4. זיהוי מנהלים דינמי מתוך הגדרת השלוחה ב-ext.ini.
+ * 5. השמעת ביפ מערכת (M1006) במקום המילה "כוכבית" בעת קריאת שלוחה פנימית למנהל.
+ * 6. ביטול תגי רגש וקיבוע הקראה רובוטית מונוטונית מהירה.
  */
 
 const { GeminiManager, YemotManager, GEMINI_VOICES, TelemetryLogger } = require('./core');
 
 // ============================================================================
-// הגדרות סביבה גלובליות וקבועי מערכת (Global Constants)
+// הגדרות סביבה גלובליות
 // ============================================================================
-const GEMINI_API_KEY = process.env.GEMINI_API_KEYS || "";
-const YEMOT_TOKEN = process.env.YEMOT_TOKEN || "";
-const DEFAULT_SYSTEM_LANG = "he-IL";
-const TEMP_FOLDER = "Smartel/Temp";
+const GEMINI_API_KEYS = process.env.GEMINI_API_KEYS 
+    ? process.env.GEMINI_API_KEYS.split(',') 
+    : [ "YOUR_DEFAULT_API_KEY_HERE" ];
 
-// מודלים מאושרים לשימוש על פי הגדרות הארכיטקטורה
-const MODEL_STT = "gemini-3.1-flash-lite";
-const MODEL_TTS = "gemini-2.5-flash-preview-tts";
+const gemini = new GeminiManager(GEMINI_API_KEYS);
+const TEMP_FOLDER = "/Temp_Gemini_App"; 
 
-/**
- * מחלקה לבניית פקודות תגובה דינמיות בפורמט התואם במדויק את פרוטוקול ימות המשיח.
- */
+// ============================================================================
+// מנוע אובייקט-אוריינטד מורחב להרכבת תגובות לתקן המחמיר של ימות המשיח
+// ============================================================================
 class YemotCommandBuilder {
-    constructor(actionType = "read") {
-        this.actionType = actionType;
-        this.commands = [];
-        this.readParameters = "";
+    constructor(action) {
+        this.action = action; 
+        this.contentBlocks = []; 
+        this.params = []; 
+        this.nextState = {}; 
+        this.goToFolder = null; 
     }
 
-    /**
-     * הוספת טקסט רגיל להקראה או להצגה במערכת
-     */
+    cleanYemotText(text) {
+        if (!text) return "";
+        // מחיקת תווים בעייתיים העלולים לשבור את מפרידי המחרוזות של ימות המשיח
+        return text.toString().replace(/[.,-]/g, " ").replace(/\s+/g, " ").trim();
+    }
+
     addText(text) {
-        if (!text) return this;
-        // ניקוי תגים או תווים מיוחדים שעלולים לשבש את הפרוטוקול
-        const cleanText = text.replace(/[|&`$]/g, "");
-        this.commands.push(`t-${cleanText}`);
+        const cleanStr = this.cleanYemotText(text);
+        if (cleanStr.length > 0) {
+            this.contentBlocks.push(`t-${cleanStr}`);
+        }
         return this;
     }
 
-    /**
-     * הוספת קובץ שמע להשמעה מתוך מערכת הקבצים של ימות המשיח
-     */
     addFile(filePath) {
-        if (!filePath) return this;
-        this.commands.push(`f-${filePath}`);
+        if (filePath) {
+            this.contentBlocks.push(`f-${filePath}`);
+        }
         return this;
     }
 
     /**
-     * הגדרת פרמטרים מתקדמים לקליטת מקשים מהמחייג (Advanced Read Digits)
+     * פונקציה חכמה למניעת בקשות אישור וטיפול בשגיאות מינימום/מקסימום.
+     * מבוסס על מבנה של 9 פרמטרים התואם לחלוטין את ה-API של ימות המשיח.
+     * סדר הפרמטרים:
+     * 1: שם משתנה
+     * 2: שימוש בקיים (no)
+     * 3: מקסימום ספרות
+     * 4: מינימום ספרות
+     * 5: זמן המתנה בשניות
+     * 6: PlaybackType (no = אל תקריא בחזרה את מה שהוקש)
+     * 7: RequestConfirmation (no = אל תשמיע "לאישור הקישו 1")
+     * 8: חסימת כוכבית (no = מאפשר להקיש כוכבית לשלוחות פנימיות)
+     * 9: חסימת אפס (no = מאפשר להקיש אפס)
      */
-    setReadDigitsAdvanced(varName, minDigits = 1, maxDigits = 1, timeoutSec = 7, replaceExisting = true, returnToRoot = false) {
-        this.actionType = "read";
-        const replaceFlag = replaceExisting ? "yes" : "no";
-        const rootFlag = returnToRoot ? "yes" : "no";
-        this.readParameters = `${varName},${replaceFlag},${minDigits},${maxDigits},${timeoutSec},Digits,yes,${rootFlag},/,`;
+    setReadDigitsAdvanced(
+        varName,
+        maxDigits,
+        minDigits,
+        timeout,
+        disableConfirmation = true,
+        allowAsterisk = false
+    ) {
+        this.params = [
+            varName,                                            // 1
+            "no",                                               // 2
+            maxDigits.toString(),                               // 3
+            minDigits.toString(),                               // 4
+            timeout.toString(),                                 // 5
+            "no",                                               // 6 (PlaybackType: no מונע הקראה מילולית)
+            disableConfirmation ? "no" : "yes",                 // 7 (RequestConfirmation: no מבטל "לאישור הקישו 1")
+            allowAsterisk ? "no" : "yes",                       // 8 (Asterisk block: no מאפשר כוכביות)
+            "no"                                                // 9 (Zero block)
+        ];
+
         return this;
     }
 
     /**
-     * הגדרת פקודה להקלטת שמע מהמשתמש ושליחתה לתיקייה זמנית
+     * הגדרת קלט הקלטה (Record). מפעיל את התפריט הרשמי של ימות המשיח.
      */
-    setUserAudioRecord(folderPath, fileName, maxTimeSec = 300) {
-        this.actionType = "read";
-        this.readParameters = `user_audio_record,yes,record,/${folderPath},${fileName},no,yes,no,`;
+    setRecordInput(varName, folder, fileName) {
+        this.params = [
+            varName,   // 1. משתנה 
+            "no",      // 2. להשתמש בקיים
+            "record",  // 3. סוג קלט
+            folder,    // 4. תיקיית יעד בימות
+            fileName,  // 5. שם קובץ
+            "no",      // 6. הפעלת התפריט המלא של ימות (לשמיעה 1, אישור 2...)
+            "yes",     // 7. שמירה בניתוק
+            "no"       // 8. לא לשרשר
+        ];
         return this;
     }
 
-    /**
-     * הגדרת מעבר ישיר לשלוחה או תיקייה אחרת במערכת ה-IVR
-     */
-    addGoToFolder(folderPath) {
-        this.actionType = "go_to_folder";
-        this.commands = [folderPath];
+    addState(key, value) {
+        this.nextState[key] = value;
         return this;
     }
 
-    /**
-     * בניית מחרוזת התגובה הסופית (Serialization)
-     */
+    addGoToFolder(folderPath = "/") {
+        this.goToFolder = folderPath;
+        return this;
+    }
+
     build() {
-        if (this.actionType === "go_to_folder") {
-            return `go_to_folder=${this.commands[0] || "/"}`;
+        let res = "";
+        const textPart = this.contentBlocks.join('.');
+
+        if (this.action === "read" && this.params.length > 0) {
+            res = `read=${textPart}=${this.params.join(',')}`;
+        } else if (this.action === "id_list_message") {
+            res = `id_list_message=${textPart}`;
+        } else if (this.action === "go_to_folder") {
+            res = `go_to_folder=${this.goToFolder || "/"}`;
+        } else {
+            res = `${this.action}=${textPart}`;
         }
-        if (this.actionType === "id_list_message") {
-            const joinedCommands = this.commands.join(".");
-            return `id_list_message=${joinedCommands}`;
+
+        let index = 0;
+        let apiAddStr = "";
+        for (const [key, value] of Object.entries(this.nextState)) {
+            apiAddStr += `&api_add_${index}=${key}=${encodeURIComponent(value)}`;
+            index++;
         }
-        
-        // ברירת מחדל: פקודת קריאת נתונים (read)
-        const joinedCommands = this.commands.join(".");
-        return `read=${joinedCommands}=${this.readParameters}`;
+
+        res += apiAddStr;
+
+        if (this.goToFolder && this.action !== "go_to_folder" && this.action !== "read") {
+            res += `&go_to_folder=${this.goToFolder}`;
+        }
+
+        return res;
     }
 }
 
-/**
- * פונקציית עזר לניקוי ונרמול נתיבי תיקיות ושלוחות פנימיות
- */
-function cleanAndSanitizeFolder(folderPath) {
-    if (!folderPath) return "";
-    let clean = folderPath.trim();
-    if (clean === "0" || clean === "0#") return "";
-    // הסרת לוכסנים כפולים או מיותרים בתחילה ובסוף
-    clean = clean.replace(/^\/+|\/+$/g, "");
-    return clean;
+// ============================================================================
+// פונקציות עזר 
+// ============================================================================
+function cleanAndSanitizeFolder(rawPath) {
+    if (!rawPath || rawPath === "0") return ""; 
+    return rawPath.replace(/\*/g, "/").replace(/\/+/g, "/").replace(/^\/+|\/+$/g, '');
+}
+
+function cleanupEmptyQueryVariables(query) {
+    const keys = [
+        "UserAudioRecord", "VoiceGender", "VoiceIndex", "TargetFolderDefault", 
+        "TargetFolderCopy", "WantCopySave", "VoiceChoiceAdmin", "AdminVoiceIndex", "FolderApproved"
+    ];
+    for (const key of keys) {
+        if (query[key] === "") delete query[key];
+    }
 }
 
 // ============================================================================
-// ה-Handler המרכזי של שרת ה-IVR (Main Serverless Function Handler)
+// הליבה: Serverless Request Handler
 // ============================================================================
-export default async function handler(req, res) {
-    const startTime = Date.now();
-    TelemetryLogger.info("MainHandler", "ExecutionStart", "מתחיל עיבוד פנייה חדשה משרת ימות המשיח");
-
-    // חילוץ פרמטרי הבקשה (תמיכה ב-GET וב-POST)
-    const query = req.method === 'POST' ? req.body : req.query;
-
-    if (!query || Object.keys(query).length === 0) {
-        TelemetryLogger.warn("MainHandler", "EmptyRequest", "התקבלה בקשה ריקה ללא פרמטרים. מחזיר סטטוס תקין שקט.");
-        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-        return res.status(200).send("שירות פעיל");
-    }
-
-    // משתני ליבה של השיחה הנוכחית מימות המשיח
-    const ApiCallId = query.ApiCallId || `unknown_${Date.now()}`;
-    const userAudioRecordPath = query.user_audio_record; 
-    const phone = query.ApiPhone || "חסוי";
-
-    // הגדרות קבועות המגיעות מקובץ ה-ext.ini של השלוחה
-    const defaultSaveFolderConfig = query.default_save_folder || "";
-    const managerPhoneNumbersConfig = query.manager_phone_numbers || "";
-
-    TelemetryLogger.info("MainHandler", "SessionContext", `CallId: ${ApiCallId} | Phone: ${phone} | AudioPath: ${userAudioRecordPath}`);
-
+module.exports = async (req, res) => {
+    let yemotFinalResponse = "";
+    
     try {
-        // אתחול מנהלי הממשקים (Gemini & Yemot)
-        const gemini = new GeminiManager(GEMINI_API_KEY, MODEL_STT, MODEL_TTS);
-        // חילוץ דינמי של הטוקן - קודם מהבקשה של ה-IVR ואז ממשתני הסביבה
-const yemotToken = query.yemot_token || query.token || process.env.YEMOT_TOKEN;
-
-if (!yemotToken) {
-    TelemetryLogger.error("MainHandler", "TokenMissing", "שגיאה: לא התקבל טוקן של ימות המשיח בבקשה ולא מוגדר משתנה סביבה!");
-    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-    return res.status(200).send("&id_list_message=t-שגיאת מערכת, הטוקן חסר");
-}
-
-// אתחול ה-Manager עם הטוקן שנמצא בהצלחה
-const yemot = new YemotManager(yemotToken);
-
-        // בדיקה דינמית האם המשתמש הנוכחי מוגדר כמנהל מערכת
-        let isAdmin = false;
-        if (managerPhoneNumbersConfig) {
-            const adminList = managerPhoneNumbersConfig.split(',').map(num => num.trim());
-            isAdmin = adminList.includes(phone);
+        const query = req.method === 'POST' ? { ...req.query, ...req.body } : req.query || {};
+        
+        // הגנת ניתוק - מונע שידור בחזרה לימות המשיח במקרה של טורק-טלפון
+        if (query.hangup === "yes") {
+            TelemetryLogger.info("MainHandler", "Hangup", `המאזין ניתק את השיחה. עוצר הליכים. (CallID: ${query.ApiCallId})`);
+            res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+            return res.status(200).send("");
         }
 
-        TelemetryLogger.info("MainHandler", "AuthorizationCheck", `האם המשתמש מנהל? ${isAdmin}`);
-
-        // ============================================================================
-        // קביעת השלב הנוכחי בשיחה (State Machine) - מעודכן למסלול מאזין חכם (שלב 150)
-        // ============================================================================
-        let currentStage = 100;
-
-        if (userAudioRecordPath) {
-            if (!isAdmin) {
-                // מסלול מאזין רגיל
-                if (!query.ListenerApprovalChoice) {
-                    currentStage = 100; // סיים הקלטה, צריך לעבד אותה ותמלל
-                } else {
-                    currentStage = 150; // הקיש בתפריט האישור, עובר לעיבוד הבחירה הדינמית
-                }
-            } else {
-                // מסלול מנהל מערכת
-                if (!query.VoiceChoiceAdmin) {
-                    currentStage = 100;
-                } else if (query.VoiceChoiceAdmin === "2" && !query.VoiceGender) {
-                    currentStage = 200;
-                } else if (query.VoiceGender && !query.AdminVoiceIndex) {
-                    currentStage = 210;
-                } else if (query.AdminVoiceIndex && !query.TargetFolderDefault) {
-                    currentStage = 220;
-                } else if (query.TargetFolderDefault && !query.FolderApproved) {
-                    currentStage = 250;
-                } else if (query.FolderApproved && !query.SaveTypeChoice) {
-                    currentStage = 300;
-                } else if (query.SaveTypeChoice === "2" && !query.SystemMessageNumber) {
-                    currentStage = 301;
-                } else {
-                    currentStage = 310;
-                }
-            }
+        const YEMOT_TOKEN = query.yemot_token || process.env.YEMOT_TOKEN;
+        if (!YEMOT_TOKEN) {
+            TelemetryLogger.error("MainHandler", "Auth", "נדחתה גישה: חסר טוקן YEMOT_TOKEN בהגדרות השלוחה.");
+            return res.status(200).send("id_list_message=t-תקלה במערכת חסר מפתח הגדרה&hangup=yes");
         }
 
-        TelemetryLogger.info("MainHandler", "StageDetermination", `נקבע שלב עבודה נוכחי: ${currentStage}`);
+        const yemot = new YemotManager(YEMOT_TOKEN);
+        const ApiPhone = query.ApiPhone || "UnknownPhone";
+        const ApiCallId = query.ApiCallId || "UnknownCallId";
 
-        let responseBuilder = new YemotCommandBuilder();
+        // קריאת הגדרות מנהלים ושמירה אוטומטית שיועברו מימות המשיח באמצעות ext.ini (api_add_X)
+        const adminNumbersConfig = query.admin_numbers || process.env.ADMIN_NUMBERS || "";
+        const defaultSaveFolderConfig = query.default_save_folder || process.env.DEFAULT_SAVE_FOLDER || "/600";
 
-        // ============================================================================
-        // מנוע הטיפול בשלבי השיחה (Switch Stages Engine)
-        // ============================================================================
-        switch (currentStage) {
+        // בדיקה האם המאזין הנוכחי הוא מנהל מערכת מאושר
+        const adminList = adminNumbersConfig.split(',').map(num => num.trim()).filter(Boolean);
+        const isAdmin = adminList.includes(ApiPhone);
+
+        TelemetryLogger.info("MainHandler", "ModeDetection", `טלפון: ${ApiPhone}, מנהל: ${isAdmin}, שלוחת שמירה מוגדרת: ${defaultSaveFolderConfig}`);
+
+        cleanupEmptyQueryVariables(query);
+        
+        // --- ניהול שלבים (State Machine) מעודכן ומורחב ---
+        let state = 0;
+
+        if (query.SystemMessageNumber !== undefined) {
+            state = 302;
+        }
+        else if (query.SaveTypeChoice !== undefined) {
+            state = 301;
+        }
+        else if (query.FolderApproved !== undefined) {
+            state = 3; // המנהל אישר או דחה את שלוחת השמירה
+        }
+        else if (query.TargetFolderDefault !== undefined) {
+            state = 25; // שלב אישור השלוחה עם Beep מיוחד M1006
+        }
+        else if (query.AdminVoiceIndex !== undefined) {
+            state = 110; // המנהל בחר קול ספציפי
+        }
+        else if (query.VoiceChoiceAdmin !== undefined) {
+            state = 105; // המנהל בחר סגנון קול (ברירת מחדל או בחירה)
+        }
+        else if (query.UserAudioRecord !== undefined) {
+            state = 100; // סיום הקלטה ומעבר לעיבוד
+        }
+
+        TelemetryLogger.info("FlowController", "StateDetection", `שלב מזוהה: ${state}`);
+        let responseBuilder = null;
+
+        switch (state) {
+            
+            case 0:
+                // ====================================================================
+                // שלב 0: פתיח המערכת ובקשת הקלטה.
+                // ====================================================================
+                responseBuilder = new YemotCommandBuilder("read")
+                    .addText("אנא הקליטו את הודעתכם לאחר הצליל")
+                    .addText("בסיום הקישו סולמית")
+                    .setRecordInput("UserAudioRecord", TEMP_FOLDER, `${ApiCallId}_main`);
+                break;
+
             case 100:
-                // --------------------------------------------------------------------
-                // שלב 100: עיבוד ראשוני של קובץ השמע המוקלט מהטלפון
-                // --------------------------------------------------------------------
-                if (!userAudioRecordPath) {
-                    TelemetryLogger.info("MainHandler", "Stage100_NoAudio", "לא נמצא קובץ הקלטה, מבקש מהמשתמש להקליט");
+                // ====================================================================
+                // שלב 1: STT עיבוד תמלול והחלטה על המשך לפי מצב מאזין/מנהל
+                // ====================================================================
+                const mainRecordPath = `${TEMP_FOLDER}/${ApiCallId}_main.wav`;
+                const mainAudioBuffer = await yemot.downloadFile(`ivr2:${mainRecordPath}`);
+                
+                // תמלול מדויק Verbatim (ללא המצאות וללא הוספת רגש)
+                const transcribedText = await gemini.transcribeAudioWithEmotion(mainAudioBuffer);
+                TelemetryLogger.info("MainHandler", "STT", `תומלל בהצלחה: ${transcribedText}`);
+
+                if (!transcribedText || transcribedText.length < 2) {
                     responseBuilder = new YemotCommandBuilder("read")
-                        .addText("לא התקבלה הקלטה תקינה. אנא הקליטו את הודעתכם לאחר הצליל ובסיום הקישו סולמית")
-                        .setUserAudioRecord(TEMP_FOLDER, `${ApiCallId}_main`);
+                        .addText("לא הצלחנו להבין את ההקלטה אנא דברו ברור יותר ונסו שוב")
+                        .setRecordInput("UserAudioRecord", TEMP_FOLDER, `${ApiCallId}_main`);
                     break;
                 }
 
-                TelemetryLogger.info("MainHandler", "Stage100_Processing", "מוריד קובץ שמע מימות המשיח ומעביר לתמלול");
-                
-                // הורדת הקובץ מימות המשיח ותמלולו ב-gemini-3.1-flash-lite בלבד
-                const downloadedAudioBuffer = await yemot.downloadFile(`ivr2:${userAudioRecordPath}`);
-                const transcribedText = await gemini.transcribeAudioWithEmotion(downloadedAudioBuffer);
-                
-                TelemetryLogger.info("MainHandler", "Stage100_TranscriptionDone", `תוצאת תמלול: ${transcribedText}`);
-
-                // שמירת הטקסט המתומלל בקובץ זמני בימות המשיח לשימוש בשלבים הבאים
-                await yemot.uploadFile(`ivr2:${TEMP_FOLDER}/${ApiCallId}_text.txt`, Buffer.from(transcribedText, 'utf8'));
+                // שמירת הטקסט בקובץ זמני
+                await yemot.uploadTextFile(`ivr2:${TEMP_FOLDER}/${ApiCallId}_text.txt`, transcribedText);
 
                 if (!isAdmin) {
-                    // זרימת מאזין: מייצרים עבורו שמע להשמעה מקדימה בקול ברירת מחדל (Schedar)
-                    TelemetryLogger.info("MainHandler", "ListenerRoute_Preview", "מאזין סיים הקלטה - מייצר השמעה מקדימה נקייה");
+                    // ================================================================
+                    // [מסלול מאזין] - אין בחירות קול, אין בחירת שלוחה, שמירה אוטומטית שקטה
+                    // ================================================================
                     
-                    const listenerInstruction = `Say monotonically, neutrally, flatly and slightly fast: ${transcribedText}`;
-                    const previewAudioBuffer = await gemini.generateSpeech(listenerInstruction, "Schedar");
-                    
-                    const previewWavPath = `ivr2:${TEMP_FOLDER}/${ApiCallId}_listener_preview.wav`;
-                    await yemot.uploadFile(previewWavPath, previewAudioBuffer);
+                    // קיבוע קול ברירת המחדל לקול גברי מאוזן - Schedar (שורה 15 בתפריט)
+                    const listenerVoiceId = "Schedar";
 
-                    // השמעת ההקראה שנוצרה והצגת תפריט הבחירה החדש והאינטראקטיבי
-                    responseBuilder = new YemotCommandBuilder("read")
-                        .addFile(`${TEMP_FOLDER}/${ApiCallId}_listener_preview`)
-                        .addText("לאישור הקישו 1, להקלטה מחדש הקישו 2, לביטול וחזרה לתפריט הראשי הקישו 3")
-                        .setReadDigitsAdvanced("ListenerApprovalChoice", 1, 1, 10, true, false);
-                } else {
-                    // זרימת מנהל: מעבר לבחירת סוג הקריין
-                    TelemetryLogger.info("MainHandler", "AdminRoute", "מנהל סיים הקלטה - מעבר לבחירת קריין ומסלול עריכה");
-                    responseBuilder = new YemotCommandBuilder("read")
-                        .addText("התמלול הושלם בהצלחה. להקראה בקול הקריין ברירת המחדל הקישו 1 לבחירת קול קריין אחר הקישו 2")
-                        .setReadDigitsAdvanced("VoiceChoiceAdmin", 1, 1, 10, true, false);
-                }
-                break;
-
-            case 150:
-                // --------------------------------------------------------------------
-                // שלב 150: עיבוד בחירת המאזין (אישור ושמירה / הקלטה מחדש / ביטול)
-                // --------------------------------------------------------------------
-                const listenerChoice = query.ListenerApprovalChoice;
-                TelemetryLogger.info("MainHandler", "ListenerChoiceProcessing", `מאזין הקיש אפשרות: ${listenerChoice}`);
-
-                if (listenerChoice === "1") {
-                    // מקש 1: אישור ושמירה אוטומטית בשלוחה המוגדרת, וחזרה מיידית לתפריט הראשי
-                    TelemetryLogger.info("MainHandler", "ListenerApproved", "המאזין אישר את התוצאה. מעביר לשמירה סופית.");
+                    // הזרקת פרומפט להקראה רובוטית מונוטונית ומהירה
+                    const monotonicInstruction = `Say monotonically, neutrally, flatly and slightly fast: ${transcribedText}`;
+                    const ttsBuffer = await gemini.generateSpeech(monotonicInstruction, listenerVoiceId);
                     
-                    const previewWav = `ivr2:${TEMP_FOLDER}/${ApiCallId}_listener_preview.wav`;
-                    const finalAudio = await yemot.downloadFile(previewWav);
+                    // קביעת מספר פנוי בשלוחת ברירת המחדל
+                    const cleanDestFolder = cleanAndSanitizeFolder(defaultSaveFolderConfig);
+                    const nextFileNum = await yemot.getNextSequenceFileName(cleanDestFolder || "/");
+                    const finalPath = cleanDestFolder ? `ivr2:/${cleanDestFolder}/${nextFileNum}.wav` : `ivr2:/${nextFileNum}.wav`;
                     
-                    const cleanFolder = cleanAndSanitizeFolder(defaultSaveFolderConfig);
-                    const nextSeqFile = await yemot.getNextSequenceFileName(cleanFolder || "/");
-                    
-                    const finalUploadPath = cleanFolder ? `ivr2:/${cleanFolder}/${nextSeqFile}.wav` : `ivr2:/${nextSeqFile}.wav`;
-                    await yemot.uploadFile(finalUploadPath, finalAudio);
+                    // שמירה פיזית מהירה של הקובץ ביעד
+                    await yemot.uploadFile(finalPath, ttsBuffer);
 
                     responseBuilder = new YemotCommandBuilder("id_list_message")
-                        .addText(`ההקראה נשמרה בהצלחה בשלוחה מספר ${nextSeqFile} תודה ולהתראות`)
-                        .addGoToFolder("/"); // חזרה מיידית לתפריט הראשי של המערכת
-                } 
-                else if (listenerChoice === "2") {
-                    // מקש 2: חזרה לתחילת התהליך (ביצוע הקלטה מחדש בשלוחה הנוכחית)
-                    TelemetryLogger.info("MainHandler", "ListenerRetry", "המאזין ביקש להקליט מחדש. מאתחל פקודת הקלטה.");
-                    responseBuilder = new YemotCommandBuilder("read")
-                        .addText("אנא הקליטו את הודעתכם מחדש לאחר הצליל ובסיום הקישו סולמית")
-                        .setUserAudioRecord(TEMP_FOLDER, `${ApiCallId}_main`);
-                } 
-                else {
-                    // מקש 3 או כל מקש אחר: ביטול מוחלט וחזרה לתפריט הראשי ללא שמירת קבצים
-                    TelemetryLogger.info("MainHandler", "ListenerCancelled", "המאזין ביטל את ההקלטה או בחר לצאת.");
-                    responseBuilder = new YemotCommandBuilder("go_to_folder")
-                        .addGoToFolder("/");
-                }
-                break;
-
-            case 200:
-                // --------------------------------------------------------------------
-                // שלב 200: עיבוד בחירת הקריין של מנהל המערכת
-                // --------------------------------------------------------------------
-                if (query.VoiceChoiceAdmin === "1") {
-                    TelemetryLogger.info("MainHandler", "AdminVoiceDefault", "מנהל בחר בקריין ברירת מחדל. עובר להקשת שלוחת יעד.");
-                    responseBuilder = new YemotCommandBuilder("read")
-                        .addText("אנא הקישו את מספר השלוחה לשמירה. לשמירה פנימית הקישו כוכבית בין השלוחות ובסיום הקישו סולמית. לשמירה בתיקייה הראשית הקישו אפס וסולמית")
-                        .setReadDigitsAdvanced("TargetFolderDefault", 1, 20, 15, true, false);
-                } else if (query.VoiceChoiceAdmin === "2") {
-                    TelemetryLogger.info("MainHandler", "AdminVoiceCustom", "מנהל בחר לבחור קריין באופן ידני. עובר לבחירת מגדר.");
-                    responseBuilder = new YemotCommandBuilder("read")
-                        .addText("לבחירת קול של גבר הקישו 1 לבחירת קול של אישה הקישו 2")
-                        .setReadDigitsAdvanced("VoiceGender", 1, 1, 10, true, false);
+                        .addText("ההקראה נשלחה לבדיקה, היא תעלה למערכת בזמן הקרוב")
+                        .addGoToFolder(defaultSaveFolderConfig);
                 } else {
-                    TelemetryLogger.warn("MainHandler", "AdminVoiceInvalid", "הוקש מקש לא חוקי בתפריט בחירת קריין מנהל.");
+                    // ================================================================
+                    // [מסלול מנהל] - מעבר ישיר לבחירת סגנון קול ללא "לאישור הקישו 1"
+                    // ================================================================
                     responseBuilder = new YemotCommandBuilder("read")
-                        .addText("בחירה לא חוקית. להקראה בקול הקריין ברירת המחדל הקישו 1 לבחירת קול קריין אחר הקישו 2")
+                        .addText("התמלול הושלם בהצלחה")
+                        .addText("להקראה בקול הקריין ברירת המחדל הקישו 1 לבחירת קול קריין אחר הקישו 2")
+                        // ספרה 1 בלבד, ללא אישור, ללא הקראה בחזרה
                         .setReadDigitsAdvanced("VoiceChoiceAdmin", 1, 1, 10, true, false);
                 }
                 break;
 
-            case 210:
-                // --------------------------------------------------------------------
-                // שלב 210: בחירת מגדר הקריין על ידי מנהל המערכת
-                // --------------------------------------------------------------------
-                if (query.VoiceGender === "1") {
-                    TelemetryLogger.info("MainHandler", "AdminGenderMale", "מנהל בחר במגדר גבר. מציג רשימת קריינים זמינים.");
+            case 105:
+                // ====================================================================
+                // שלב 105: עיבוד בחירת סוג הקול של המנהל
+                // ====================================================================
+                const adminVoiceChoice = query.VoiceChoiceAdmin;
+                if (adminVoiceChoice !== "1" && adminVoiceChoice !== "2") {
                     responseBuilder = new YemotCommandBuilder("read")
-                        .addText("הקישו את מספר הקריין הרצוי מתוך הרשימה ובסיום סולמית")
-                        .setReadDigitsAdvanced("AdminVoiceIndex", 1, 2, 10, true, false);
-                } else {
-                    TelemetryLogger.info("MainHandler", "AdminGenderFemale_Fallback", "מנהל בחר במגדר אישה (לא זמין - מבצע Fallback לגבר).");
-                    responseBuilder = new YemotCommandBuilder("read")
-                        .addText("קולות נשים אינם זמינים כעת. חוזר לבחירת קול של גבר. אנא הקישו את מספר הקריין הרצוי ובסיום סולמית")
-                        .setReadDigitsAdvanced("AdminVoiceIndex", 1, 2, 10, true, false);
-                }
-                break;
-
-            case 220:
-                // --------------------------------------------------------------------
-                // שלב 220: מעבר להקשת שלוחת היעד לאחר שמנהל בחר קריין ידנית
-                // --------------------------------------------------------------------
-                TelemetryLogger.info("MainHandler", "AdminTargetFolderPrompt", "מנהל סיים בחירת קריין ידני. מבקש שלוחת יעד.");
-                responseBuilder = new YemotCommandBuilder("read")
-                    .addText("אנא הקישו את מספר השלוחה לשמירה. לשמירה פנימית הקישו כוכבית בין השלוחות ובסיום הקישו סולמית. לשמירה בתיקייה הראשית הקישו אפס וסולמית")
-                    .setReadDigitsAdvanced("TargetFolderDefault", 1, 20, 15, true, false);
-                break;
-
-            case 250:
-                // --------------------------------------------------------------------
-                // שלב 250: תפריט אישור השלוחה (תיקון מלא: בלי קול רובוטי, בלי המילה "שגיאה")
-                // --------------------------------------------------------------------
-                let targetFolder = query.TargetFolderDefault;
-                if (!targetFolder) {
-                    TelemetryLogger.warn("MainHandler", "Stage250_MissingFolder", "לא התקבלה שלוחת יעד תקינה. מחזיר להקשה חוזרת.");
-                    responseBuilder = new YemotCommandBuilder("read")
-                        .addText("שלוחה לא חוקית. אנא הקישו את מספר השלוחה לשמירה")
-                        .setReadDigitsAdvanced("TargetFolderDefault", 1, 20, 15, true, false);
+                        .addText("בחירה לא חוקית להקראה בקול ברירת המחדל הקישו 1 לבחירת קול אחר הקישו 2")
+                        .setReadDigitsAdvanced("VoiceChoiceAdmin", 1, 1, 10, true, false);
                     break;
                 }
 
-                TelemetryLogger.info("MainHandler", "Stage250_AnalyseFolder", `מנתח את השלוחה המבוקשת לאישור: ${targetFolder}`);
+                if (adminVoiceChoice === "1") {
+                    // המנהל בחר בקול ברירת המחדל - נשמור את הבחירה ונעבור ישר לקליטת השלוחה
+                    responseBuilder = new YemotCommandBuilder("read")
+                        .addText("אנא הקישו את מספר השלוחה לשמירה")
+                        .addText("לשמירה פנימית הקישו כוכבית בין השלוחות ובסיום הקישו סולמית")
+                        .addText("לשמירה בתיקייה הראשית הקישו אפס וסולמית")
+                        .setReadDigitsAdvanced("TargetFolderDefault", 20, 1, 15, true, true);
+                    
+                    // נשמור כברירת מחדל את הקול 15 (Schedar) במשתני המצב
+                    responseBuilder.addState("AdminVoiceIndex", "15");
+                } else {
+                    // המנהל בחר לבחור קול אחר מתוך מאגר הקולות הגבריים בלבד!
+                    const maleVoices = GEMINI_VOICES.MALE;
+                    responseBuilder = new YemotCommandBuilder("read")
+                        .addText("אנא בחרו את הקול הרצוי מתוך רשימת הקריינים הבאה");
 
-                // בנייה דינמית נקייה של פקודת ה-read של ימות המשיח (השמעה על ידי הקריין הנייטיב של ה-IVR)
-                responseBuilder = new YemotCommandBuilder("read");
-                responseBuilder.addText("הקשתם שלוחה. ");
-
-                // פירוק לפי כוכביות והחדרת קובץ ביפ המערכת M1006 במקום המילה "שגיאה" או "כוכבית"
-                const folderParts = targetFolder.split('*');
-                folderParts.forEach((part, index) => {
-                    if (part) {
-                        responseBuilder.addText(`${part}. `);
+                    // הקראה קולית של כל הקולות הגבריים עם תיאור מילה/שתיים קצר ומדויק
+                    for (let i = 0; i < maleVoices.length; i++) {
+                        const num = i + 1;
+                        const spokenNum = num < 10 ? `אפס ${num}` : `${num}`;
+                        responseBuilder.addText(`ל${maleVoices[i].desc} הקישו ${spokenNum}`);
                     }
-                    if (index < folderParts.length - 1) {
-                        responseBuilder.addFile("M1006"); // השמעת צליל ביפ המערכת הרשמי ללא הקראת מילים משבשות
-                    }
-                });
-
-                responseBuilder.addText("לאישור הקישו 1 לשינוי הקישו 2")
-                               .setReadDigitsAdvanced("FolderApproved", 1, 1, 10, true, false);
+                    responseBuilder.addText("ובסיום הקישו סולמית");
+                    
+                    // קליטת 2 ספרות באופן מיידי ללא אישורים
+                    responseBuilder.setReadDigitsAdvanced("AdminVoiceIndex", 2, 1, 15, true, false);
+                }
                 break;
 
-            case 300:
-                // --------------------------------------------------------------------
-                // שלב 300: בדיקת סטטוס אישור השלוחה על ידי מנהל המערכת
-                // --------------------------------------------------------------------
-                if (query.FolderApproved === "1") {
-                    TelemetryLogger.info("MainHandler", "AdminFolderApproved", "המנהל אישר את מספר השלוחה. עובר לבחירת סוג קובץ.");
+            case 110:
+                // ====================================================================
+                // שלב 110: קליטת הקול שבחר המנהל ומעבר לקליטת שלוחת השמירה
+                // ====================================================================
+                let voiceIdx = parseInt(query.AdminVoiceIndex, 10) - 1;
+                const maleVoicesList = GEMINI_VOICES.MALE;
+
+                if (isNaN(voiceIdx) || voiceIdx < 0 || voiceIdx >= maleVoicesList.length) {
                     responseBuilder = new YemotCommandBuilder("read")
-                        .addText("לשמירת השמע כקובץ רגיל בשלוחה הקישו 1 לשמירה כהודעת מערכת בשלוחה זו הקישו 2")
-                        .setReadDigitsAdvanced("SaveTypeChoice", 1, 1, 10, true, false);
-                } else {
-                    TelemetryLogger.info("MainHandler", "AdminFolderRejected", "המנהל דחה את מספר השלוחה. מחזיר להקשה מחודשת.");
-                    responseBuilder = new YemotCommandBuilder("read")
-                        .addText("אנא הקישו את מספר השלוחה לשמירה מחדש ובסיום הקישו סולמית")
-                        .setReadDigitsAdvanced("TargetFolderDefault", 1, 20, 15, true, false);
+                        .addText("בחירה לא חוקית אנא הקישו שוב את מספר הקול הרצוי מתוך הרשימה ובסיום סולמית")
+                        .setReadDigitsAdvanced("AdminVoiceIndex", 2, 2, 15, true, false);
+                    break;
                 }
+
+                // בחירה תקינה - נבקש כעת את שלוחת השמירה
+                responseBuilder = new YemotCommandBuilder("read")
+                    .addText("הקול נקלט בהצלחה")
+                    .addText("נא הקישו את מספר השלוחה לשמירה")
+                    .addText("למעבר בין שלוחות פנימיות הקישו כוכבית ובסיום הקישו סולמית")
+                    .addText("לשמירה בתיקייה הראשית הקישו אפס וסולמית")
+                    .setReadDigitsAdvanced("TargetFolderDefault", 20, 1, 15, true, true);
+                break;
+
+            case 25:
+                // ====================================================================
+                // שלב 25: אישור שלוחה מותאם אישית (החלפת כוכבית בביפ M1006) ללא "לאישור הקישו 1"
+                // ====================================================================
+                let folderRawInput = query.TargetFolderDefault || "";
+                responseBuilder = new YemotCommandBuilder("read");
+                responseBuilder.addText("הקשתם שלוחה");
+
+                if (folderRawInput === "0" || folderRawInput === "") {
+                    responseBuilder.addText("הראשית");
+                } else {
+                    // פירוק התיקיות על פי התו כוכבית והשמעת Beep מערכת M1006 ביניהן
+                    const folderParts = folderRawInput.split('*');
+                    for (let i = 0; i < folderParts.length; i++) {
+                        if (folderParts[i].length > 0) {
+                            responseBuilder.addText(folderParts[i]);
+                        }
+                        if (i < folderParts.length - 1) {
+                            responseBuilder.addFile("M1006"); // השמעת beep מערכת מובנה
+                        }
+                    }
+                }
+
+                responseBuilder.addText("לאישור הקישו 1 לשינוי הקישו 2");
+                // קליטת ספרה אחת בלבד ללא אישור מובנה חוזר
+                responseBuilder.setReadDigitsAdvanced("FolderApproved", 1, 1, 10, true, false);
+                break;
+
+            case 3:
+                // ====================================================================
+                // שלב 3: מעבר לפי אישור השלוחה (אישור או חזרה להקשה)
+                // ====================================================================
+                if (query.FolderApproved === "2") {
+                    // המנהל בחר לשנות את השלוחה - נבקש שוב את הקלדת השלוחה
+                    responseBuilder = new YemotCommandBuilder("read")
+                        .addText("נא הקישו שוב את מספר השלוחה לשמירה ובסיום הקישו סולמית")
+                        .addText("לשמירה בתיקייה הראשית הקישו אפס וסולמית")
+                        .setReadDigitsAdvanced("TargetFolderDefault", 20, 1, 15, true, true);
+                    break;
+                }
+
+                if (query.FolderApproved !== "1") {
+                    responseBuilder = new YemotCommandBuilder("read")
+                        .addText("בחירה לא חוקית לאישור הקישו 1 לשינוי הקישו 2")
+                        .setReadDigitsAdvanced("FolderApproved", 1, 1, 10, true, false);
+                    break;
+                }
+
+                // השלוחה אושרה! כעת נשאל לגבי סוג השמירה (קובץ רגיל או הודעת מערכת)
+                responseBuilder = new YemotCommandBuilder("read")
+                    .addText("לשמירת השמע כקובץ רגיל בשלוחה הקישו 1 לשמירה כהודעת מערכת בשלוחה זו הקישו 2")
+                    .setReadDigitsAdvanced("SaveTypeChoice", 1, 1, 10, true, false);
                 break;
 
             case 301:
-                // --------------------------------------------------------------------
-                // שלב 301: יצירת הדיבור הסופי למנהל בקול שנבחר ושמירה כקובץ רגיל
-                // --------------------------------------------------------------------
+                // ====================================================================
+                // שלב 301: עיבוד בחירת סוג השמירה (1 = רגיל, 2 = הודעת מערכת)
+                // ====================================================================
                 const saveType = query.SaveTypeChoice;
+
                 if (saveType !== "1" && saveType !== "2") {
-                    TelemetryLogger.warn("MainHandler", "AdminSaveTypeInvalid", "הוקש מקש לא חוקי בתפריט סוג קובץ שמירה.");
                     responseBuilder = new YemotCommandBuilder("read")
                         .addText("בחירה לא חוקית לשמירה כקובץ רגיל הקישו 1 להודעת מערכת הקישו 2")
                         .setReadDigitsAdvanced("SaveTypeChoice", 1, 1, 10, true, false);
                     break;
                 }
 
-                TelemetryLogger.info("MainHandler", "Stage301_Generation", "מושך את הטקסט המתומלל ומייצר קובץ TTS סופי למנהל");
+                // שליפת הטקסט שתומלל בשלב 100
                 const transcribedTextForTts = await yemot.getTextFile(`ivr2:${TEMP_FOLDER}/${ApiCallId}_text.txt`);
 
-                // קביעת קול המנהל על בסיס הבחירה (Fallback ל-Schedar במידה ולא נבחר)
-                let chosenVoiceId = "Schedar";
+                // קביעת הקריין שנבחר לפי משתני המצב - עם הגנה מפני קריסות חריגות
+                let chosenVoiceId = "Schedar"; // ברירת מחדל מובטחת למניעת קריסה
                 const rawVoiceIndex = query.AdminVoiceIndex;
+                
                 if (rawVoiceIndex) {
                     const chosenVoiceIndex = parseInt(rawVoiceIndex, 10) - 1;
+                    // בדיקה קריטית: מוודאים שהאינדקס קיים בתוך המערך לפני שפונים ל-id!
                     if (GEMINI_VOICES.MALE[chosenVoiceIndex]) {
                         chosenVoiceId = GEMINI_VOICES.MALE[chosenVoiceIndex].id;
+                    } else {
+                        TelemetryLogger.warn("MainHandler", "VoiceFallback", `אינדקס קול לא תקין שהתקבל: ${rawVoiceIndex}. מחזיר לקול ברירת מחדל Schedar.`);
                     }
                 }
 
-                // יצירת קובץ השמע הסופי ב-gemini-2.5-flash-preview-tts בלבד (ללא תגים כפולים)
-                const adminTtsInstruction = `Say monotonically, neutrally, flatly and slightly fast: ${transcribedTextForTts}`;
-                const finalTtsBuffer = await gemini.generateSpeech(adminTtsInstruction, chosenVoiceId);
+                // יצירת דיבור רובוטי מונוטוני מהיר
+                const monotonicInstructionAdmin = `Say monotonically, neutrally, flatly and slightly fast: ${transcribedTextForTts}`;
+                const finalTtsBuffer = await gemini.generateSpeech(monotonicInstructionAdmin, chosenVoiceId);
 
-                let targetFolderFinal = query.TargetFolderDefault === "0" ? "" : query.TargetFolderDefault;
-                const cleanFolderFinal = cleanAndSanitizeFolder(targetFolderFinal);
+                // העלאת הקובץ למיקום זמני לצורך סנכרון מהיר
+                const tempTtsWavPath = `ivr2:${TEMP_FOLDER}/${ApiCallId}_tts.wav`;
+                await yemot.uploadFile(tempTtsWavPath, finalTtsBuffer);
 
                 if (saveType === "1") {
-                    // אפשרות 1: שמירה כקובץ רגיל בשלוחה המיועדת וחזרה מיידית לתפריט הראשי
-                    TelemetryLogger.info("MainHandler", "SaveAsRegularFile", `שומר קובץ רצף חדש בתיקייה: ${cleanFolderFinal || "/"}`);
-                    const nextSeqFile = await yemot.getNextSequenceFileName(cleanFolderFinal || "/");
-                    const finalUploadPath = cleanFolderFinal ? `ivr2:/${cleanFolderFinal}/${nextSeqFile}.wav` : `ivr2:/${nextSeqFile}.wav`;
+                    // שמירה רגילה - מעבר ישיר לביצוע השמירה
+                    let targetFolder = query.TargetFolderDefault === "0" ? "" : query.TargetFolderDefault;
+                    const cleanFolder = cleanAndSanitizeFolder(targetFolder);
+                    const nextSeqFile = await yemot.getNextSequenceFileName(cleanFolder || "/");
+                    
+                    const finalUploadPath = cleanFolder ? `ivr2:/${cleanFolder}/${nextSeqFile}.wav` : `ivr2:/${nextSeqFile}.wav`;
                     await yemot.uploadFile(finalUploadPath, finalTtsBuffer);
 
                     responseBuilder = new YemotCommandBuilder("id_list_message")
                         .addText(`הקובץ נשמר בהצלחה כקובץ מספר ${nextSeqFile} תודה ולהתראות`)
                         .addGoToFolder("/");
                 } else {
-                    // אפשרות 2: מעבר להקשת מספר הודעת מערכת מוגדרת מראש
-                    TelemetryLogger.info("MainHandler", "GoToSystemMessagePrompt", "מנהל בחר בשמירה כהודעת מערכת. מבקש מספר הודעה.");
+                    // שמירה כהודעת מערכת - נבקש הקשת 4 ספרות של מספר ההודעה (MXXXX)
                     responseBuilder = new YemotCommandBuilder("read")
                         .addText("אנא הקישו את מספר הודעת המערכת בארבע ספרות ובסיום הקישו סולמית")
                         .setReadDigitsAdvanced("SystemMessageNumber", 4, 4, 10, true, false);
                 }
                 break;
 
-            case 310:
-                // --------------------------------------------------------------------
-                // שלב 310: שמירת הודעת מערכת ספציפית (MXXXX) עבור מנהל המערכת
-                // --------------------------------------------------------------------
-                const sysMsgNum = query.SystemMessageNumber;
-                if (!sysMsgNum || sysMsgNum.length !== 4) {
-                    TelemetryLogger.warn("MainHandler", "SystemMessageNumberInvalid", `מספר הודעה לא חוקי: ${sysMsgNum}`);
+            case 302:
+                // ====================================================================
+                // שלב 302: שמירת הקובץ כהודעת מערכת (MXXXX)
+                // ====================================================================
+                let systemMsgNumber = (query.SystemMessageNumber || "").replace(/#/g, "");
+                
+                if (!/^\d{4}$/.test(systemMsgNumber)) {
                     responseBuilder = new YemotCommandBuilder("read")
-                        .addText("מספר הודעה לא תקין אנא הקישו ארבע ספרות של מספר הודעת המערכת ובסיום סולמית")
+                        .addText("מספר הודעה לא תקין אנא הקישו ארבע ספרות בדיוק")
                         .setReadDigitsAdvanced("SystemMessageNumber", 4, 4, 10, true, false);
                     break;
                 }
 
-                TelemetryLogger.info("MainHandler", "Stage310_SystemMessageSave", `מייצר ומחליף את הודעת מערכת M${sysMsgNum}`);
-                const cachedText = await yemot.getTextFile(`ivr2:${TEMP_FOLDER}/${ApiCallId}_text.txt`);
+                let targetSystemFolder = query.TargetFolderDefault === "0" ? "" : query.TargetFolderDefault;
+                const cleanSystemFolder = cleanAndSanitizeFolder(targetSystemFolder);
                 
-                let voiceIdForSystem = "Schedar";
-                if (query.AdminVoiceIndex) {
-                    const idx = parseInt(query.AdminVoiceIndex, 10) - 1;
-                    if (GEMINI_VOICES.MALE[idx]) voiceIdForSystem = GEMINI_VOICES.MALE[idx].id;
-                }
-
-                const systemTtsInstruction = `Say monotonically, neutrally, flatly and slightly fast: ${cachedText}`;
-                const systemAudioBuffer = await gemini.generateSpeech(systemTtsInstruction, voiceIdForSystem);
-
-                let targetFolderSys = query.TargetFolderDefault === "0" ? "" : query.TargetFolderDefault;
-                const cleanSysFolder = cleanAndSanitizeFolder(targetFolderSys);
+                // הורדת ה-TTS המוגמר מהמיקום הזמני
+                const completedTtsBuffer = await yemot.downloadFile(`ivr2:${TEMP_FOLDER}/${ApiCallId}_tts.wav`);
                 
-                const finalSysUploadPath = cleanSysFolder ? `ivr2:/${cleanSysFolder}/M${sysMsgNum}.wav` : `ivr2:/M${sysMsgNum}.wav`;
-                await yemot.uploadFile(finalSysUploadPath, systemAudioBuffer);
+                const systemFileName = `M${systemMsgNumber}.wav`;
+                const systemUploadPath = cleanSystemFolder ? `ivr2:/${cleanSystemFolder}/${systemFileName}` : `ivr2:/${systemFileName}`;
+                
+                // שמירה סופית
+                await yemot.uploadFile(systemUploadPath, completedTtsBuffer);
 
                 responseBuilder = new YemotCommandBuilder("id_list_message")
-                    .addText(`הודעת המערכת אֵם ${sysMsgNum} עודכנה בהצלחה תודה ולהתראות`)
+                    .addText(`הקובץ נשמר בהצלחה כהודעת מערכת ${systemFileName} בשלוחה המבוקשת`)
                     .addGoToFolder("/");
                 break;
+
+            default:
+                responseBuilder = new YemotCommandBuilder("go_to_folder").addText("/");
         }
 
-        // ============================================================================
-        // בניית התגובה וביצוע Serialization של המצב (State Persistence)
-        // ============================================================================
-        let yemotFinalResponse = responseBuilder.build();
-        const duration = Date.now() - startTime;
-        TelemetryLogger.info("MainHandler", "ExecutionSuccess", `העיבוד הושלם בהצלחה בתוך ${duration}ms. בונה שרשור משתנים.`);
-
-        if (responseBuilder.actionType === "read") {
-            // שרשור משתנים קבועים לשמירה על הגדרות השלוחה המקוריות
-            yemotFinalResponse += `&api_add_88=manager_phone_numbers=${encodeURIComponent(managerPhoneNumbersConfig)}`;
+        // בניית תגובה סופית ושמירת משתני המצב לאורך כל השיחה בימות המשיח
+        yemotFinalResponse = responseBuilder.build();
+        if (yemotFinalResponse.includes("read=") || yemotFinalResponse.includes("id_list_message=")) {
+            // הזרקה קבועה של טוקן המערכת ומשתני השלבים (State Parameters)
+            yemotFinalResponse += `&api_add_99=yemot_token=${encodeURIComponent(YEMOT_TOKEN)}`;
+            yemotFinalResponse += `&api_add_90=admin_numbers=${encodeURIComponent(adminNumbersConfig)}`;
             yemotFinalResponse += `&api_add_89=default_save_folder=${encodeURIComponent(defaultSaveFolderConfig)}`;
             
-            // שמירת מצב זרימת המאזין האינטראקטיבי החדש (מניעת איבוד מצב השיחה)
-            if (query.ListenerApprovalChoice) yemotFinalResponse += `&api_add_99=ListenerApprovalChoice=${query.ListenerApprovalChoice}`;
-            
-            // שמירת מצב זרימת מנהל המערכת בין המעברים וההקשות השונות
             if (query.VoiceGender) yemotFinalResponse += `&api_add_98=VoiceGender=${query.VoiceGender}`;
             if (query.VoiceIndex) yemotFinalResponse += `&api_add_97=VoiceIndex=${query.VoiceIndex}`;
             if (query.TargetFolderDefault) yemotFinalResponse += `&api_add_96=TargetFolderDefault=${query.TargetFolderDefault}`;
@@ -510,20 +531,12 @@ const yemot = new YemotManager(yemotToken);
             if (query.FolderApproved) yemotFinalResponse += `&api_add_91=FolderApproved=${query.FolderApproved}`;
         }
 
-        // שליחת התגובה המובנית והמתוזמנת בחזרה אל שרתי ימות המשיח
         res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-        return res.status(200).send(yemotFinalResponse);
+        res.status(200).send(yemotFinalResponse);
 
     } catch (error) {
-        // טיפול שורשי ותיעוד שגיאות קריטיות בזמן ריצה
-        TelemetryLogger.error("MainHandler", "CriticalError", "קריסת שרת חמורה במהלך ניהול שלבי ה-IVR:", error);
-        
-        try {
-            res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-            return res.status(200).send("id_list_message=t-זיהינו בעיה קטנה, נטפל בה בהקדם האפשרי.go_to_folder=/");
-        } catch (innerError) {
-            TelemetryLogger.error("MainHandler", "ResponseFailure", "נכשלה שליחת הודעת השגיאה למחייג:", innerError);
-            return res.status(500).end();
-        }
+        TelemetryLogger.error("MainHandler", "CriticalError", "קריסת שרת חמורה:", error);
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.status(200).send("id_list_message=t-אירעה שגיאה קריטית במערכת אנו מתנצלים&go_to_folder=/");
     }
-}
+};
