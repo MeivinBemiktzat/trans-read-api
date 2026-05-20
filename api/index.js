@@ -437,9 +437,19 @@ module.exports = async (req, res) => {
                 // שליפת הטקסט שתומלל בשלב 100
                 const transcribedTextForTts = await yemot.getTextFile(`ivr2:${TEMP_FOLDER}/${ApiCallId}_text.txt`);
 
-                // קביעת הקריין שנבחר לפי משתני המצב
-                const chosenVoiceIndex = parseInt(query.AdminVoiceIndex, 10) - 1;
-                const chosenVoiceId = GEMINI_VOICES.MALE[chosenVoiceIndex].id;
+                // קביעת הקריין שנבחר לפי משתני המצב - עם הגנה מפני קריסות חריגות
+                let chosenVoiceId = "Schedar"; // ברירת מחדל מובטחת למניעת קריסה
+                const rawVoiceIndex = query.AdminVoiceIndex;
+                
+                if (rawVoiceIndex) {
+                    const chosenVoiceIndex = parseInt(rawVoiceIndex, 10) - 1;
+                    // בדיקה קריטית: מוודאים שהאינדקס קיים בתוך המערך לפני שפונים ל-id!
+                    if (GEMINI_VOICES.MALE[chosenVoiceIndex]) {
+                        chosenVoiceId = GEMINI_VOICES.MALE[chosenVoiceIndex].id;
+                    } else {
+                        TelemetryLogger.warn("MainHandler", "VoiceFallback", `אינדקס קול לא תקין שהתקבל: ${rawVoiceIndex}. מחזיר לקול ברירת מחדל Schedar.`);
+                    }
+                }
 
                 // יצירת דיבור רובוטי מונוטוני מהיר
                 const monotonicInstructionAdmin = `Say monotonically, neutrally, flatly and slightly fast: ${transcribedTextForTts}`;
