@@ -353,38 +353,6 @@ class GeminiManager {
         throw new GeminiApiError("Gemini returned an invalid TTS response.", 200, JSON.stringify(result));
     }
 }
-    /**
-     * TTS חכם: מקבל את הטקסט העשיר שכולל את תגית הרגש בסוגריים עגולים.
-     * אין שימוש ב-systemInstruction כדי למנוע קריסות 400!
-     */
-    async generateSpeech(text, voiceName) {
-        TelemetryLogger.info("GeminiManager", "generateSpeech", `מייצר דיבור עבור הטקסט, קול: ${voiceName}`);
-        const timer = TelemetryLogger.startTimer();
-        const operation = async () => {
-            const url = `https://texttospeech.googleapis.com/v1/text:synthesize?key=${this._getRotateKey()}`;
-            const options = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
-            const postData = JSON.stringify({
-                input: { text: text },
-                voice: { languageCode: "he-IL", name: voiceName },
-                audioConfig: {
-                    audioEncoding: "LINEAR16",
-                    sampleRateHertz: 8000,
-                    // שימוש בשורת המהירות שהוגדרה למעלה וקיבוע דיבור מונוטוני יציב
-                    speakingRate: GeminiManager.SPEAKING_SPEED,
-                    pitch: -0.5
-                }
-            });
-            const response = await HttpClient.request(url, options, postData);
-            return JSON.parse(response.body.toString('utf8'));
-        };
-        const result = await RetryHandler.executeWithBackoff(operation);
-        TelemetryLogger.endTimer("GeminiManager", "generateSpeech", timer);
-        if (result && result.audioContent) {
-            return WavEncoder.encodeFromBase64(result.audioContent, 8000);
-        }
-        throw new GeminiApiError("Gemini returned an invalid TTS response.", 200, JSON.stringify(result));
-    }
-}
 
 // ============================================================================
 // [8] מחלקת תקשורת מתקדמת מול "ימות המשיח"
