@@ -357,41 +357,32 @@ class GeminiManager {
      * TTS חכם: מקבל את הטקסט העשיר שכולל את תגית הרגש בסוגריים עגולים.
      * אין שימוש ב-systemInstruction כדי למנוע קריסות 400!
      */
-    async generateTTS(textWithEmotions, voiceName) {
-        TelemetryLogger.info("GeminiManager", "generateTTS", `מפיק הקראה בקול '${voiceName}'. טקסט: ${textWithEmotions.substring(0, 30)}...`);
+    async generateSpeech(text, voiceName) {
+        TelemetryLogger.info("GeminiManager", "generateSpeech", `מייצר דיבור עבור הטקסט, קול: ${voiceName}`);
         const timer = TelemetryLogger.startTimer();
-        
         const operation = async () => {
-            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${this._getRotateKey()}`;
+            const url = `https://texttospeech.googleapis.com/v1/text:synthesize?key=${this._getRotateKey()}`;
             const options = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
-            
-            const payload = {
-                contents:[{ parts: [{ text: textWithEmotions }] }],
-                generationConfig: {
-                    responseModalities:["AUDIO"],
-                    speechConfig: {
-                        voiceConfig: {
-                            prebuiltVoiceConfig: { voiceName: voiceName }
-                        }
-                    }
+            const postData = JSON.stringify({
+                input: { text: text },
+                voice: { languageCode: "he-IL", name: voiceName },
+                audioConfig: {
+                    audioEncoding: "LINEAR16",
+                    sampleRateHertz: 8000,
+                    // שימוש בשורת המהירות שהוגדרה למעלה וקיבוע דיבור מונוטוני יציב
+                    speakingRate: GeminiManager.SPEAKING_SPEED,
+                    pitch: -0.5
                 }
-            };
-
-            const response = await HttpClient.request(url, options, JSON.stringify(payload));
+            });
+            const response = await HttpClient.request(url, options, postData);
             return JSON.parse(response.body.toString('utf8'));
         };
-
         const result = await RetryHandler.executeWithBackoff(operation);
-        TelemetryLogger.endTimer("GeminiManager", "generateTTS", timer);
-        
-        try {
-            const base64Data = result.candidates[0].content.parts[0].inlineData.data;
-            // הלבשת Header תקין ל-PCM בעזרת מחלקת ה-Encoder כדי שימות המשיח תוכל לנגן זאת
-            return WavEncoder.encodeFromBase64(base64Data, 24000);
-        } catch (e) {
-            TelemetryLogger.error("GeminiManager", "generateTTS", "שגיאה בפענוח נתוני האודיו מג'מיני", JSON.stringify(result));
-            throw new GeminiApiError("Failed to extract Base64 Audio.", 200, JSON.stringify(result));
+        TelemetryLogger.endTimer("GeminiManager", "generateSpeech", timer);
+        if (result && result.audioContent) {
+            return WavEncoder.encodeFromBase64(result.audioContent, 8000);
         }
+        throw new GeminiApiError("Gemini returned an invalid TTS response.", 200, JSON.stringify(result));
     }
 }
 
