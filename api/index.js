@@ -17,7 +17,7 @@ const { GeminiManager, YemotManager, GEMINI_VOICES, TelemetryLogger } = require(
 // ============================================================================
 // [1] קונפיגורציה והגדרות סביבה גלובליות
 // ============================================================================
-const GEMINI_API_KEY = process.env.GEMINI_API_KEY || "";
+const GEMINI_API_KEY = process.env.GEMINI_API_KEYS || "";
 const YEMOT_TOKEN = process.env.YEMOT_TOKEN || "";
 const TEMP_FOLDER = "Log/temp_ivr_ai";
 
