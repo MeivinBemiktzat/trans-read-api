@@ -279,6 +279,11 @@ class RetryHandler {
 // [7] מחלקת תקשורת מתקדמת מול Gemini AI (STT & TTS)
 // ============================================================================
 class GeminiManager {
+    // -------------------------------------------------------------
+    // שורת הגדרת מהירות ההקראה (1.0 = רגיל, 1.3 = מהיר יחסית, 2.0 = מקסימום)
+    // -------------------------------------------------------------
+    static SPEAKING_SPEED = 1.4; 
+
     constructor(apiKeys) {
         if (!apiKeys || apiKeys.length === 0) {
             throw new GeminiApiError("Missing Gemini API Keys.");
@@ -294,91 +299,60 @@ class GeminiManager {
     }
 
     /**
-     * STT חכם: מתמלל + מסיק טון דיבור מתוך האודיו. 
-     * המודל מתבקש להחזיר הוראת במאי בסוגריים עגולים (למשל: "(בשמחה)")
+     * STT חכם: מתמלל + מסיק טון דיבור מתוך האודיו.
      */
-    // החלף את המתודה הזו בתוך קובץ core.js
-async transcribeAudioWithEmotion(audioBuffer) {
-    TelemetryLogger.info("GeminiManager", "transcribeAudio", "פתיחת תהליך תמלול מדויק (Verbatim)...");
-    const timer = TelemetryLogger.startTimer();
-    
-    const enhancedBuffer = AudioProcessor.enhanceWavAudio(audioBuffer, 4.5, 350);
-    const base64Audio = enhancedBuffer.toString('base64');
-    
-    const operation = async () => {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite-preview:generateContent?key=${this._getRotateKey()}`;
-        const options = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
+    async transcribeAudioWithEmotion(audioBuffer) {
+        TelemetryLogger.info("GeminiManager", "transcribeAudio", "פתיחת תהליך תמלול");
+        const timer = TelemetryLogger.startTimer();
         
-        const prompt = `אתה מערכת ייעודית לתמלול פונטי מדויק ומחמיר ביותר של קבצי שמע בעברית (Strict Verbatim Transcription).
-תפקידך לתמלל מילה במילה בדיוק מוחלט ואבסולוטי את מה שנאמר בקובץ האודיו.
-
-חוקי ברזל חמורים ובלתי ניתנים לערעור:
-1. אל תמציא, אל תנחש, אל תתקן דקדוק ואל תשלים מילים מהקשר המשפט אם הן לא נאמרו במפורש (אפס המצאות / zero hallucinations).
-2. אם יש מילה לא ברורה, גימגום או רעש, אל תפרש אותו בצורה הגיונית - תמלל אך ורק מילים שנשמעו בוודאות מוחלטת.
-3. הפלט שלך חייב להכיל אך ורק את הטקסט הנקי שתומלל.
-4. אל תוסיף שום מילת פתיחה, סיומת, הסבר, הערה או סימוני Markdown (בלי כוכביות, בלי סוגריים).
-
-הטקסט שתומלל:`;
-        
-        const postData = JSON.stringify({
-            contents: [{
-                parts:[
-                    { text: prompt },
-                    { inlineData: { mimeType: "audio/wav", data: base64Audio } }
-                ]
-            }],
-            generationConfig: {
-                temperature: 0.0 // ביטול מוחלט של יצירתיות למניעת הזיות
-            }
-        });
-
-        const response = await HttpClient.request(url, options, postData);
-        return JSON.parse(response.body.toString('utf8'));
-    };
-
-    const result = await RetryHandler.executeWithBackoff(operation);
-    TelemetryLogger.endTimer("GeminiManager", "transcribeAudio", timer);
-    
-    if (result && result.candidates && result.candidates[0].content.parts[0].text) {
-        return result.candidates[0].content.parts[0].text.trim().replace(/\*\*/g, "");
+        const operation = async () => {
+            const base64Audio = audioBuffer.toString('base64');
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${this._getRotateKey()}`;
+            const options = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
+            const prompt = `תמלל במדויק מילה במילה את מה שנאמר בהקלטה זו. אל תוסיף מילים משלך, אל תתקן דקדוקית, ואל תרשום שום דבר פרט לתמלול הנקי (בלי כוכביות, בלי סוגריים). הטקסט שתומלל:`;
+            const postData = JSON.stringify({
+                contents: [{ parts: [ { text: prompt }, { inlineData: { mimeType: "audio/wav", data: base64Audio } } ] }],
+                generationConfig: { temperature: 0.0 }
+            });
+            const response = await HttpClient.request(url, options, postData);
+            return JSON.parse(response.body.toString('utf8'));
+        };
+        const result = await RetryHandler.executeWithBackoff(operation);
+        TelemetryLogger.endTimer("GeminiManager", "transcribeAudio", timer);
+        if (result && result.candidates && result.candidates[0].content.parts[0].text) {
+            return result.candidates[0].content.parts[0].text.trim().replace(/\*\*/g, "");
+        }
+        throw new GeminiApiError("Gemini returned an invalid STT response.", 200, JSON.stringify(result));
     }
-    throw new GeminiApiError("Gemini returned an invalid STT response.", 200, JSON.stringify(result));
-}
 
-// החלף/עדכן את מתודת ה-TTS ב-core.js כדי שתתמוך במהירות קבועה וסגנון מונוטוני
-async generateSpeech(text, voiceName) {
-    TelemetryLogger.info("GeminiManager", "generateSpeech", `מייצר דיבור עבור הטקסט, קול: ${voiceName}`);
-    const timer = TelemetryLogger.startTimer();
-
-    const operation = async () => {
-        const url = `https://texttospeech.googleapis.com/v1/text:synthesize?key=${this._getRotateKey()}`;
-        const options = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
-        
-        const postData = JSON.stringify({
-            input: { text: text },
-            voice: { languageCode: "he-IL", name: voiceName },
-            audioConfig: { 
-                audioEncoding: "LINEAR16", 
-                sampleRateHertz: 8000,
-                // קיבוע קצב דיבור מהיר במקצת (1.18) ודיבור רובוטי מונוטוני יציב (speakingRate ו-pitch)
-                speakingRate: 1.18, 
-                pitch: -0.5
-            }
-        });
-
-        const response = await HttpClient.request(url, options, postData);
-        return JSON.parse(response.body.toString('utf8'));
-    };
-
-    const result = await RetryHandler.executeWithBackoff(operation);
-    TelemetryLogger.endTimer("GeminiManager", "generateSpeech", timer);
-
-    if (result && result.audioContent) {
-        return Buffer.from(result.audioContent, 'base64');
+    async generateSpeech(text, voiceName) {
+        TelemetryLogger.info("GeminiManager", "generateSpeech", `מייצר דיבור עבור הטקסט, קול: ${voiceName}`);
+        const timer = TelemetryLogger.startTimer();
+        const operation = async () => {
+            const url = `https://texttospeech.googleapis.com/v1/text:synthesize?key=${this._getRotateKey()}`;
+            const options = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
+            const postData = JSON.stringify({
+                input: { text: text },
+                voice: { languageCode: "he-IL", name: voiceName },
+                audioConfig: {
+                    audioEncoding: "LINEAR16",
+                    sampleRateHertz: 8000,
+                    // שימוש בשורת המהירות שהוגדרה למעלה וקיבוע דיבור מונוטוני יציב
+                    speakingRate: GeminiManager.SPEAKING_SPEED,
+                    pitch: -0.5
+                }
+            });
+            const response = await HttpClient.request(url, options, postData);
+            return JSON.parse(response.body.toString('utf8'));
+        };
+        const result = await RetryHandler.executeWithBackoff(operation);
+        TelemetryLogger.endTimer("GeminiManager", "generateSpeech", timer);
+        if (result && result.audioContent) {
+            return WavEncoder.encodeFromBase64(result.audioContent, 8000);
+        }
+        throw new GeminiApiError("Gemini returned an invalid TTS response.", 200, JSON.stringify(result));
     }
-    throw new GeminiApiError("Gemini TTS API failed.", 200, JSON.stringify(result));
 }
-
     /**
      * TTS חכם: מקבל את הטקסט העשיר שכולל את תגית הרגש בסוגריים עגולים.
      * אין שימוש ב-systemInstruction כדי למנוע קריסות 400!
