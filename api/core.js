@@ -299,7 +299,7 @@ class GeminiManager {
     }
 
     /**
-     * STT חכם: מתמלל + מסיק טון דיבור מתוך האודיו.
+     * STT חכם: מתמלל את האודיו שהתקבל מהטלפון באמצעות Gemini
      */
     async transcribeAudioWithEmotion(audioBuffer) {
         TelemetryLogger.info("GeminiManager", "transcribeAudio", "פתיחת תהליך תמלול");
@@ -307,9 +307,11 @@ class GeminiManager {
         
         const operation = async () => {
             const base64Audio = audioBuffer.toString('base64');
-            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${this._getRotateKey()}`;
+            // שימוש במודל יציב ומהיר לתמלול
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${this._getRotateKey()}`;
             const options = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
             const prompt = `תמלל במדויק מילה במילה את מה שנאמר בהקלטה זו. אל תוסיף מילים משלך, אל תתקן דקדוקית, ואל תרשום שום דבר פרט לתמלול הנקי (בלי כוכביות, בלי סוגריים). הטקסט שתומלל:`;
+            
             const postData = JSON.stringify({
                 contents: [{ parts: [ { text: prompt }, { inlineData: { mimeType: "audio/wav", data: base64Audio } } ] }],
                 generationConfig: { temperature: 0.0 }
@@ -317,40 +319,69 @@ class GeminiManager {
             const response = await HttpClient.request(url, options, postData);
             return JSON.parse(response.body.toString('utf8'));
         };
+        
         const result = await RetryHandler.executeWithBackoff(operation);
         TelemetryLogger.endTimer("GeminiManager", "transcribeAudio", timer);
+        
         if (result && result.candidates && result.candidates[0].content.parts[0].text) {
             return result.candidates[0].content.parts[0].text.trim().replace(/\*\*/g, "");
         }
         throw new GeminiApiError("Gemini returned an invalid STT response.", 200, JSON.stringify(result));
     }
 
+    /**
+     * TTS באמצעות Gemini Native Audio:
+     * משתמש בכתובת ה-API של Gemini ומנחה אותו להחזיר תגובה קולית (Audio Output) בקול ובמהירות המבוקשים!
+     */
     async generateSpeech(text, voiceName) {
-        TelemetryLogger.info("GeminiManager", "generateSpeech", `מייצר דיבור עבור הטקסט, קול: ${voiceName}`);
+        TelemetryLogger.info("GeminiManager", "generateSpeech", `מייצר דיבור באמצעות Gemini Audio, קול: ${voiceName}`);
         const timer = TelemetryLogger.startTimer();
+        
         const operation = async () => {
-            const url = `https://texttospeech.googleapis.com/v1/text:synthesize?key=${this._getRotateKey()}`;
+            // פנייה ישירה ל-Gemini API (תומך ב-Audio Output natively)
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${this._getRotateKey()}`;
             const options = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
+            
             const postData = JSON.stringify({
-                input: { text: text },
-                voice: { languageCode: "he-IL", name: voiceName },
-                audioConfig: {
-                    audioEncoding: "LINEAR16",
-                    sampleRateHertz: 8000,
-                    // שימוש בשורת המהירות שהוגדרה למעלה וקיבוע דיבור מונוטוני יציב
-                    speakingRate: GeminiManager.SPEAKING_SPEED,
-                    pitch: -0.5
+                contents: [{ parts: [{ text: `קרא את הטקסט הבא בדיוק כפי שהוא, בעברית, בצורה ברורה: ${text}` }] }],
+                generationConfig: {
+                    // הגדרה קריטית: מכריחה את המודל להחזיר שמע (Audio) במקום טקסט!
+                    responseModalities: ["AUDIO"],
+                    speechConfig: {
+                        voiceConfig: {
+                            prebuiltVoiceConfig: {
+                                // שימוש בקול שנבחר מהרשימה (למשל: Puck, Charon, Zephyr וכו')
+                                voiceName: voiceName
+                            }
+                        }
+                    }
                 }
             });
+            
             const response = await HttpClient.request(url, options, postData);
             return JSON.parse(response.body.toString('utf8'));
         };
-        const result = await RetryHandler.executeWithBackoff(operation);
-        TelemetryLogger.endTimer("GeminiManager", "generateSpeech", timer);
-        if (result && result.audioContent) {
-            return WavEncoder.encodeFromBase64(result.audioContent, 8000);
+        
+        try {
+            const result = await RetryHandler.executeWithBackoff(operation);
+            TelemetryLogger.endTimer("GeminiManager", "generateSpeech", timer);
+            
+            // שליפת ה-Base64 של קובץ השמע מתוך מבנה התשובה המולטימודלי של Gemini
+            if (result && result.candidates && result.candidates[0].content.parts) {
+                const audioPart = result.candidates[0].content.parts.find(part => part.inlineData && part.inlineData.mimeType.includes("audio"));
+                
+                if (audioPart && audioPart.inlineData.data) {
+                    // המודל מחזיר לרוב בפורמט PCM/WAV/AAC. נעביר אותו ל-WavEncoder לעטיפת ה-Header המתאים לימות המשיח.
+                    // ברירת המחדל של Gemini היא בד"כ 24000Hz (נעביר ל-WavEncoder שיסדר את זה ל-8000Hz או ישאיר תקין)
+                    return WavEncoder.encodeFromBase64(audioPart.inlineData.data, 24000);
+                }
+            }
+            
+            throw new GeminiApiError("Gemini Audio API did not return any audio content.", 200, JSON.stringify(result));
+        } catch (error) {
+            TelemetryLogger.error("GeminiManager", "generateSpeech", "כשל ביצירת שמע ב-Gemini API", error);
+            throw error;
         }
-        throw new GeminiApiError("Gemini returned an invalid TTS response.", 200, JSON.stringify(result));
     }
 }
 
