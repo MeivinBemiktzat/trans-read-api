@@ -145,7 +145,17 @@ export default async function handler(req, res) {
     try {
         // אתחול מנהלי הממשקים (Gemini & Yemot)
         const gemini = new GeminiManager(GEMINI_API_KEY, MODEL_STT, MODEL_TTS);
-        const yemot = new YemotManager(YEMOT_TOKEN);
+        // חילוץ דינמי של הטוקן - קודם מהבקשה של ה-IVR ואז ממשתני הסביבה
+const yemotToken = query.yemot_token || query.token || process.env.YEMOT_TOKEN;
+
+if (!yemotToken) {
+    TelemetryLogger.error("MainHandler", "TokenMissing", "שגיאה: לא התקבל טוקן של ימות המשיח בבקשה ולא מוגדר משתנה סביבה!");
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    return res.status(200).send("&id_list_message=t-שגיאת מערכת, הטוקן חסר");
+}
+
+// אתחול ה-Manager עם הטוקן שנמצא בהצלחה
+const yemot = new YemotManager(yemotToken);
 
         // בדיקה דינמית האם המשתמש הנוכחי מוגדר כמנהל מערכת
         let isAdmin = false;
