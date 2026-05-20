@@ -299,7 +299,7 @@ class GeminiManager {
     }
 
     /**
-     * STT חכם: מתמלל את האודיו שהתקבל מהטלפון באמצעות Gemini
+     * STT חכם: מתמלל את האודיו שהתקבל מהטלפון
      */
     async transcribeAudioWithEmotion(audioBuffer) {
         TelemetryLogger.info("GeminiManager", "transcribeAudio", "פתיחת תהליך תמלול");
@@ -307,7 +307,7 @@ class GeminiManager {
         
         const operation = async () => {
             const base64Audio = audioBuffer.toString('base64');
-            // שימוש במודל יציב ומהיר לתמלול
+            // קיבוע קשיח למודל המבוקש בלבד!
             const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${this._getRotateKey()}`;
             const options = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
             const prompt = `תמלל במדויק מילה במילה את מה שנאמר בהקלטה זו. אל תוסיף מילים משלך, אל תתקן דקדוקית, ואל תרשום שום דבר פרט לתמלול הנקי (בלי כוכביות, בלי סוגריים). הטקסט שתומלל:`;
@@ -330,27 +330,24 @@ class GeminiManager {
     }
 
     /**
-     * TTS באמצעות Gemini Native Audio:
-     * משתמש בכתובת ה-API של Gemini ומנחה אותו להחזיר תגובה קולית (Audio Output) בקול ובמהירות המבוקשים!
+     * TTS מולטימודלי באמצעות Gemini Native Audio
      */
     async generateSpeech(text, voiceName) {
         TelemetryLogger.info("GeminiManager", "generateSpeech", `מייצר דיבור באמצעות Gemini Audio, קול: ${voiceName}`);
         const timer = TelemetryLogger.startTimer();
         
         const operation = async () => {
-            // פנייה ישירה ל-Gemini API (תומך ב-Audio Output natively)
+            // קיבוע קשיח למודל ההקראה הייעודי המבוקש בלבד!
             const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${this._getRotateKey()}`;
             const options = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
             
             const postData = JSON.stringify({
                 contents: [{ parts: [{ text: `קרא את הטקסט הבא בדיוק כפי שהוא, בעברית, בצורה ברורה: ${text}` }] }],
                 generationConfig: {
-                    // הגדרה קריטית: מכריחה את המודל להחזיר שמע (Audio) במקום טקסט!
                     responseModalities: ["AUDIO"],
                     speechConfig: {
                         voiceConfig: {
                             prebuiltVoiceConfig: {
-                                // שימוש בקול שנבחר מהרשימה (למשל: Puck, Charon, Zephyr וכו')
                                 voiceName: voiceName
                             }
                         }
@@ -366,13 +363,10 @@ class GeminiManager {
             const result = await RetryHandler.executeWithBackoff(operation);
             TelemetryLogger.endTimer("GeminiManager", "generateSpeech", timer);
             
-            // שליפת ה-Base64 של קובץ השמע מתוך מבנה התשובה המולטימודלי של Gemini
             if (result && result.candidates && result.candidates[0].content.parts) {
                 const audioPart = result.candidates[0].content.parts.find(part => part.inlineData && part.inlineData.mimeType.includes("audio"));
                 
                 if (audioPart && audioPart.inlineData.data) {
-                    // המודל מחזיר לרוב בפורמט PCM/WAV/AAC. נעביר אותו ל-WavEncoder לעטיפת ה-Header המתאים לימות המשיח.
-                    // ברירת המחדל של Gemini היא בד"כ 24000Hz (נעביר ל-WavEncoder שיסדר את זה ל-8000Hz או ישאיר תקין)
                     return WavEncoder.encodeFromBase64(audioPart.inlineData.data, 24000);
                 }
             }
