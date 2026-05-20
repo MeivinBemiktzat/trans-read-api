@@ -275,9 +275,12 @@ module.exports = async (req, res) => {
                     // קול ברירת מחדל: 15 ברשימה הגברית (Schedar)
                     const listenerVoiceId = GEMINI_VOICES.MALE[14].id; 
                     
-                    // הזרקת פרומפט להקראה רובוטית מונוטונית ומהירה בקול Schedar
+                    // קיבוע קול ברירת המחדל לקול גברי מאוזן - Schedar (שורה 15 בתפריט)
+                    const listenerVoiceId = "Schedar";
+
+                    // הזרקת פרומפט להקראה רובוטית מונוטונית ומהירה
                     const monotonicInstruction = `Say monotonically, neutrally, flatly and slightly fast: ${transcribedText}`;
-                    const ttsBuffer = await gemini.generateTTS(monotonicInstruction, listenerVoiceId);
+                    const ttsBuffer = await gemini.generateSpeech(monotonicInstruction, listenerVoiceId);
                     
                     // קביעת מספר פנוי בשלוחת ברירת המחדל
                     const cleanDestFolder = cleanAndSanitizeFolder(defaultSaveFolderConfig);
@@ -442,7 +445,7 @@ module.exports = async (req, res) => {
 
                 // יצירת דיבור רובוטי מונוטוני מהיר
                 const monotonicInstructionAdmin = `Say monotonically, neutrally, flatly and slightly fast: ${transcribedTextForTts}`;
-                const finalTtsBuffer = await gemini.generateTTS(monotonicInstructionAdmin, chosenVoiceId);
+                const finalTtsBuffer = await gemini.generateSpeech(monotonicInstructionAdmin, chosenVoiceId);
 
                 // העלאת הקובץ למיקום זמני לצורך סנכרון מהיר
                 const tempTtsWavPath = `ivr2:${TEMP_FOLDER}/${ApiCallId}_tts.wav`;
