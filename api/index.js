@@ -267,7 +267,7 @@ module.exports = async (req, res) => {
 
                 if (!transcribedText || transcribedText.length < 2) {
                     responseBuilder = new YemotCommandBuilder("read")
-                        .addText("לא הצלחנו להבין את ההקלטה אנא דברו ברור יותר ונסו שוב")
+                        .addText("לא הצלחנו לתמלל את ההקלטה אנא דברו ברור יותר ונסו שוב")
                         .setRecordInput("UserAudioRecord", TEMP_FOLDER, `${ApiCallId}_main`);
                     break;
                 }
@@ -325,7 +325,7 @@ module.exports = async (req, res) => {
                     await yemot.uploadFile(finalPath, listenerTtsBuffer);
 
                     responseBuilder = new YemotCommandBuilder("id_list_message")
-                        .addText("ההקראה נשמרה בהצלחה. תודה ולהתראות")
+                        .addText("ההודעה נשלחה לבדיקה, היא תעלה למערכת בזמן הקרוב.")
                         .addGoToFolder("/"); // חזרה לתפריט ראשי
                 } 
                 else if (confirmChoice === "2") {
@@ -462,7 +462,6 @@ module.exports = async (req, res) => {
                 // העלאת הקובץ למיקום זמני לצורך סנכרון מהיר
                 const tempTtsWavPath = `ivr2:${TEMP_FOLDER}/${ApiCallId}_tts.wav`;
                 await yemot.uploadFile(tempTtsWavPath, finalTtsBuffer);
-
                 if (saveType === "1") {
                     // שמירה רגילה - מעבר ישיר לביצוע השמירה (אין צורך בשאלות נוספות)
                     let targetFolder = query.TargetFolderDefault === "0" ? "" : query.TargetFolderDefault;
@@ -544,6 +543,6 @@ module.exports = async (req, res) => {
         TelemetryLogger.error("MainHandler", "CriticalError", "קריסת שרת חמורה:", error);
         res.setHeader('Content-Type', 'text/plain; charset=utf-8');
         // fallback לבטוח לחלוטין בלי ליצור לולאות בעייתיות
-        res.status(200).send("id_list_message=t-אירעה שגיאה קריטית במערכת אנו מתנצלים&go_to_folder=/");
+        res.status(200).send("id_list_message=t-זיהינו בעיה קטנה נטפל בה בהקדם האפשרי&go_to_folder=/");
     }
 };
