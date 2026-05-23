@@ -342,7 +342,20 @@ class GeminiManager {
             const options = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
             
             const postData = JSON.stringify({
-                contents: [{ parts: [{ text: `קרא את הטקסט הבא בדיוק כפי שהוא, בעברית, בצורה ברורה: ${text}` }] }],
+                contents: [{
+    parts: [{
+        text:
+`הקרא את הטקסט הבא בעברית בצורה רובוטית, מונוטונית ואחידה לחלוטין.
+אל תביע שום רגש.
+אל תשנה אינטונציה.
+אל תדגיש מילים.
+אל תאט או תאיץ באמצע משפט.
+שמור על אותו טון, אותו קצב ואותה עוצמה מתחילת ההקראה ועד סופה.
+דבר בצורה שטוחה ואחידה כמו מערכת קריינות ממוחשבת מקצועית.
+שמור על מהירות מעט גבוהה,אבל מובנת. לא כמו דיבור אנושי, אלא ממש קצת יותר מכך.
+${text}`
+    }]
+}],
                 generationConfig: {
                     responseModalities: ["AUDIO"],
                     speechConfig: {
