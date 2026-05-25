@@ -256,86 +256,89 @@ module.exports = async (req, res) => {
 
             case 100:
                 // ====================================================================
-                // שלב 100: STT עיבוד תמלול והחלטה על המשך לפי מצב מאזין/מנהל
+                // שלב 100: STT - תמלול ההקלטה הראשי
                 // ====================================================================
                 const mainRecordPath = `${TEMP_FOLDER}/${ApiCallId}_main.wav`;
                 const mainAudioBuffer = await yemot.downloadFile(`ivr2:${mainRecordPath}`);
                 
-                // תמלול מדויק Verbatim (ללא המצאות וללא הוספת רגש)
                 const transcribedText = await gemini.transcribeAudioWithEmotion(mainAudioBuffer);
                 TelemetryLogger.info("MainHandler", "STT", `תומלל בהצלחה: ${transcribedText}`);
 
                 if (!transcribedText || transcribedText.length < 2) {
                     responseBuilder = new YemotCommandBuilder("read")
                         .addText("לא הצלחנו לתמלל את ההקלטה אנא דברו ברור יותר ונסו שוב")
-                        .setRecordInput("UserAudioRecord", TEMP_FOLDER, `${ApiCallId}_main`);
+                        .setRecordInput("UserAudioRecord", TEMP_FOLDER, `${ApiCallId}_main`)
+                        .addState("ListenerConfirm", "clear");
                     break;
-                
-
-                // שמירת הטקסט בקובץ זמני
-                await yemot.uploadTextFile(`ivr2:${TEMP_FOLDER}/${ApiCallId}_text.txt`, transcribedText);
-
-                // [עדכון] - גם מאזין וגם מנהל שומעים כעת את ההקראה ומאשרים אותה תחילה
-                const defaultVoiceId = "Schedar";
-                const monotonicInstruction = `Say monotonically, neutrally, flatly and slightly fast: ${transcribedText}`;
-                const ttsBuffer = await gemini.generateSpeech(monotonicInstruction, defaultVoiceId);
-                
-                // שמירה פיזית של קובץ השמיעה הזמני לתפריט האישור
-                const tempTtsWavPath = `ivr2:${TEMP_FOLDER}/${ApiCallId}_listener_tts.wav`;
-                await yemot.uploadFile(tempTtsWavPath, ttsBuffer);
-
-                responseBuilder = new YemotCommandBuilder("read")
-                    .addFile(`${TEMP_FOLDER}/${ApiCallId}_listener_tts`) // השמעת הקובץ שנוצר
-                    .addText("לאישור הקישו 1 להקלטה מחדש הקש 2 לביטול וחזרה הקש 3")
-                    .setReadDigitsAdvanced("ListenerConfirm", 1, 1, 10, "No", true, false, false);
-                break;
                 }
 
                 // שמירת הטקסט בקובץ זמני
                 await yemot.uploadTextFile(`ivr2:${TEMP_FOLDER}/${ApiCallId}_text.txt`, transcribedText);
 
                 if (!isAdmin) {
-                    // ================================================================
-                    // [מסלול מאזין - שלב א] יצירת ה-TTS והשמעתו למאזין יחד עם תפריט אישור
-                    // ================================================================
-                    
-                    // קיבוע קול ברירת המחדל לקול גברי מאוזן - Schedar (שורה 15 בתפריט)
-                    const listenerVoiceId = "Schedar";
-
-                    // הזרקת פרומפט להקראה רובוטית מונוטונית ומהירה
+                    // מאזין רגיל: עובר ישר לג'נרציה עם קול ברירת מחדל (Schedar)
+                    const defaultVoiceId = "Schedar";
                     const monotonicInstruction = `Say monotonically, neutrally, flatly and slightly fast: ${transcribedText}`;
-                    const ttsBuffer = await gemini.generateSpeech(monotonicInstruction, listenerVoiceId);
+                    const ttsBuffer = await gemini.generateSpeech(monotonicInstruction, defaultVoiceId);
                     
-                    // שמירה פיזית מהירה של הקובץ במיקום הזמני (כדי להשמיע למאזין)
                     const tempTtsWavPath = `ivr2:${TEMP_FOLDER}/${ApiCallId}_listener_tts.wav`;
                     await yemot.uploadFile(tempTtsWavPath, ttsBuffer);
 
+                    // השמעת הקראה ותפריט אישור למאזין
                     responseBuilder = new YemotCommandBuilder("read")
-                        .addFile(`${TEMP_FOLDER}/${ApiCallId}_listener_tts`) // השמעת הקובץ שנוצר!
+                        .addFile(`${TEMP_FOLDER}/${ApiCallId}_listener_tts`)
                         .addText("לאישור הקישו 1 להקלטה מחדש הקש 2 לביטול וחזרה הקש 3")
-                        // ספרה 1 בלבד, ללא הקראה חוזרת של ימות, וללא בקשת אישור
                         .setReadDigitsAdvanced("ListenerConfirm", 1, 1, 10, "No", true, false, false);
                 } else {
-                    // ================================================================
-                    // [מסלול מנהל] - מעבר ישיר לבחירת סגנון קול
-                    // ================================================================
+                    // מנהל: עובר קודם כל לבחירת סגנון קול (לפני הג'נרציה!)
                     responseBuilder = new YemotCommandBuilder("read")
                         .addText("התמלול הושלם בהצלחה")
                         .addText("להקראה בקול הקריין ברירת המחדל הקישו 1 לבחירת קול קריין אחר הקישו 2")
-                        // ספרה 1 בלבד, ללא אישור, ללא הקראה בחזרה
                         .setReadDigitsAdvanced("VoiceChoiceAdmin", 1, 1, 10, "No", true, false, false);
                 }
                 break;
 
             case 101:
                 // ====================================================================
-                // שלב 101: עיבוד בחירת המאזין/מנהל (אישור, הקלטה מחדש, ביטול)
+                // שלב 101: ניתוח תפריט מאזין (1,2,3) או ניתוח בחירת קול מנהל
                 // ====================================================================
+                
+                // בדיקה האם מדובר במנהל שנמצא בשלב בחירת הקול
+                if (isAdmin && query.VoiceChoiceAdmin && !query.ListenerConfirm) {
+                    const voiceChoice = query.VoiceChoiceAdmin;
+                    
+                    // קריאת הטקסט שתומלל בשלב 100
+                    const savedText = await yemot.downloadTextFile(`ivr2:${TEMP_FOLDER}/${ApiCallId}_text.txt`);
+
+                    if (voiceChoice === "1") {
+                        // קול ברירת מחדל מנהל
+                        const defaultVoiceId = "Schedar";
+                        const monotonicInstruction = `Say monotonically, neutrally, flatly and slightly fast: ${savedText}`;
+                        const ttsBuffer = await gemini.generateSpeech(monotonicInstruction, defaultVoiceId);
+                        
+                        await yemot.uploadFile(`ivr2:${TEMP_FOLDER}/${ApiCallId}_listener_tts.wav`, ttsBuffer);
+
+                        // משמיעים למנהל את ההקראה ומציגים לו את תפריט ה-1,2,3
+                        responseBuilder = new YemotCommandBuilder("read")
+                            .addFile(`${TEMP_FOLDER}/${ApiCallId}_listener_tts`)
+                            .addText("לאישור הקישו 1 להקלטה מחדש הקש 2 לביטול וחזרה הקש 3")
+                            .setReadDigitsAdvanced("ListenerConfirm", 1, 1, 10, "No", true, false, false);
+                    } else if (voiceChoice === "2") {
+                        // מעבר לבחירת קולות מורחבת (שלב 106 הקיים אצלך בקוד)
+                        responseBuilder = new YemotCommandBuilder("read")
+                            .addText("אנא בחרו את קול הקריין הרצוי")
+                            .addText("לקריין Aoede הקישו 1, לקריין Carpo הקישו 2, לקריין Elara הקישו 3, לקריין Schedar הקישו 4")
+                            .setReadDigitsAdvanced("AdminVoiceIndex", 1, 2, 10, "No", true, false, false);
+                    }
+                    break;
+                }
+
+                // טיפול בתפריט אישור/הקלטה מחדש/ביטול (ListenerConfirm) - גם למאזין וגם למנהל!
                 const confirmChoice = query.ListenerConfirm;
 
                 if (confirmChoice === "1") {
                     if (!isAdmin) {
-                        // מסלול מאזין רגיל - שמירה אוטומטית סופית
+                        // מאזין אישר -> שמירה אוטומטית סופית
                         const cleanDestFolder = cleanAndSanitizeFolder(defaultSaveFolderConfig);
                         const nextFileNum = await yemot.getNextSequenceFileName(cleanDestFolder || "/");
                         const finalPath = cleanDestFolder ? `ivr2:/${cleanDestFolder}/${nextFileNum}.wav` : `ivr2:/${nextFileNum}.wav`;
@@ -347,39 +350,29 @@ module.exports = async (req, res) => {
                             .addText("ההודעה נשלחה לבדיקה, היא תעלה למערכת בזמן הקרוב.")
                             .addGoToFolder("/"); 
                     } else {
-                        // [עדכון] מנהל שאישר את ההקראה - עובר כעת לשלב 105 לבחירת סגנון קול ושלוחת שמירה
+                        // מנהל אישר -> רק עכשיו עובר לשלוחות שמירה וניהול (שלב 107 הקיים אצלך)
                         responseBuilder = new YemotCommandBuilder("read")
-                            .addText("התמלול אושר בהצלחה")
-                            .addText("להקראה בקול הקריין ברירת המחדל הקישו 1 לבחירת קול קריין אחר הקישו 2")
-                            .setReadDigitsAdvanced("VoiceChoiceAdmin", 1, 1, 10, "No", true, false, false);
+                            .addText("ההקראה אושרה.")
+                            .addText("אנא הקישו את מספר השלוחה לשמירה, לשמירה פנימית הקישו כוכבית בין השלוחות ובסיום סולמית, לשמירה בתיקייה הראשית הקישו אפס וסולמית")
+                            .setReadDigitsAdvanced("TargetFolderDefault", 1, 15, 20, "Digits", false, false, false);
                     }
                 } 
                 else if (confirmChoice === "2") {
-                    // [עדכון פתרון לבעיה 1] - חזרה והקלטה מחדש תוך איפוס מוחלט של משתני הסשן הקודמים
+                    // הקלטה מחדש עם ניקוי מוחלט למניעת לופים
                     responseBuilder = new YemotCommandBuilder("read")
                         .addText("אנא הקליטו את הודעתכם החדשה לאחר הצליל")
                         .addText("בסיום הקישו סולמית")
                         .setRecordInput("UserAudioRecord", TEMP_FOLDER, `${ApiCallId}_main`)
-                        // מאפסים אקטיבית את משתנה הבחירה כדי שלא ייווצר קאש או לולאה אינסופית
-                        .addState("ListenerConfirm", "")
-                        .addState("UserAudioRecord", "");
+                        .addState("ListenerConfirm", "clear")
+                        .addState("VoiceChoiceAdmin", "clear");
                 } 
                 else if (confirmChoice === "3") {
-                    // ביטול וחזרה לתפריט הראשי ללא שמירה
                     responseBuilder = new YemotCommandBuilder("id_list_message")
                         .addText("הפעולה בוטלה")
                         .addGoToFolder("/");
-                } 
-                else {
-                    // בחירה לא חוקית
-                    responseBuilder = new YemotCommandBuilder("read")
-                        .addSystemMessage("1224") // הודעת "בחירה לא חוקית"
-                        .addFile(`${TEMP_FOLDER}/${ApiCallId}_listener_tts`)
-                        .addText("לאישור הקישו 1 להקלטה מחדש הקש 2 לביטול וחזרה הקש 3")
-                        .setReadDigitsAdvanced("ListenerConfirm", 1, 1, 10, "No", true, false, false);
                 }
                 break;
-
+                
             case 105:
                 // ====================================================================
                 // שלב 105: עיבוד בחירת סוג הקול של המנהל
