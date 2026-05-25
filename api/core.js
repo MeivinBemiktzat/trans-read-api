@@ -377,7 +377,7 @@ ${text}`
             const result = await RetryHandler.executeWithBackoff(operation);
             TelemetryLogger.endTimer("GeminiManager", "generateSpeech", timer);
             
-            if (result && result.candidates && result.candidates[0].content.parts) {
+            if (result && result.candidates && result.candidates[0] && result.candidates[0].content && result.candidates[0].content.parts) {
                 const audioPart = result.candidates[0].content.parts.find(part => part.inlineData && part.inlineData.mimeType.includes("audio"));
                 
                 if (audioPart && audioPart.inlineData.data) {
