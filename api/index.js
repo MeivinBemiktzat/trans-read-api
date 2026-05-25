@@ -270,7 +270,7 @@ module.exports = async (req, res) => {
                         .addText("לא הצלחנו לתמלל את ההקלטה אנא דברו ברור יותר ונסו שוב")
                         .setRecordInput("UserAudioRecord", TEMP_FOLDER, `${ApiCallId}_main`);
                     break;
-                }
+                
 
                 // שמירת הטקסט בקובץ זמני
                 await yemot.uploadTextFile(`ivr2:${TEMP_FOLDER}/${ApiCallId}_text.txt`, transcribedText);
