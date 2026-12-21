@@ -177,6 +177,69 @@ function cleanupEmptyQueryVariables(query) {
 }
 
 // ============================================================================
+// גיבוי TTS של ימות המשיח - מופעל רק כאשר יצירת הקריינות ב-Gemini נכשלה
+// ============================================================================
+
+/**
+ * יוצר הקראה: קודם מנסה ב-Gemini. אם Gemini מחזיר שגיאה כלשהי -
+ * נוצר קובץ TTS של ימות המשיח עם התמלול באותו נתיב (בסיומת .tts במקום .wav).
+ * @param {string} basePath נתיב ללא סיומת, לדוגמה ivr2:/Temp_Gemini_App/123_tts
+ * @returns {Promise<{type: 'wav'|'tts', buffer?: Buffer}>}
+ */
+async function generateSpeechWithYemotFallback(yemot, basePath, geminiInstruction, rawText, voiceId) {
+    let ttsBuffer;
+    try {
+        ttsBuffer = await gemini.generateSpeech(geminiInstruction, voiceId);
+    } catch (geminiError) {
+        TelemetryLogger.warn("TtsFallback", "Gemini", `יצירת הקריינות ב-Gemini נכשלה (${geminiError && geminiError.message}). עובר ל-TTS של ימות המשיח.`);
+
+        // מחיקת קובץ wav ישן (אם קיים) באותו נתיב, כי ימות המשיח משמיעה wav לפני tts
+        try {
+            await yemot.deleteFile(`${basePath}.wav`);
+        } catch (deleteError) {
+            TelemetryLogger.warn("TtsFallback", "DeleteStaleWav", `לא נמחק קובץ wav ישן (ייתכן שלא קיים): ${basePath}.wav`);
+        }
+
+        await yemot.uploadTextFile(`${basePath}.tts`, rawText);
+        return { type: 'tts' };
+    }
+
+    await yemot.uploadFile(`${basePath}.wav`, ttsBuffer);
+    return { type: 'wav', buffer: ttsBuffer };
+}
+
+/**
+ * מעתיק את ההקראה הזמנית ליעד הסופי: קובץ wav של Gemini אם קיים,
+ * ואם לא (כי Gemini נכשל) - קובץ ה-TTS של ימות המשיח.
+ * @param {string} tempBasePath נתיב זמני ללא סיומת
+ * @param {string} finalBasePath נתיב יעד ללא סיומת
+ */
+async function copyTempSpeechToFinal(yemot, tempBasePath, finalBasePath) {
+    let wavBuffer = null;
+    try {
+        const downloaded = await yemot.downloadFile(`${tempBasePath}.wav`);
+        // ימות המשיח מחזירה JSON של שגיאה כאשר הקובץ לא קיים
+        if (downloaded && downloaded.length > 0 && downloaded.toString('utf8', 0, 1) !== '{') {
+            wavBuffer = downloaded;
+        }
+    } catch (e) {
+        wavBuffer = null;
+    }
+
+    if (wavBuffer) {
+        await yemot.uploadFile(`${finalBasePath}.wav`, wavBuffer);
+        return;
+    }
+
+    TelemetryLogger.warn("TtsFallback", "CopyToFinal", `לא נמצא wav זמני, שומר את קובץ ה-TTS של ימות המשיח: ${finalBasePath}.tts`);
+    const ttsText = await yemot.getTextFile(`${tempBasePath}.tts`);
+    if (!ttsText) {
+        throw new Error(`לא נמצא קובץ הקראה זמני (wav או tts) בנתיב ${tempBasePath}`);
+    }
+    await yemot.uploadTextFile(`${finalBasePath}.tts`, ttsText);
+}
+
+// ============================================================================
 // הליבה: Serverless Request Handler
 // ============================================================================
 module.exports = async (req, res) => {
@@ -279,10 +342,8 @@ module.exports = async (req, res) => {
                     // מאזין רגיל: עובר ישר לג'נרציה עם קול ברירת מחדל (Schedar)
                     const defaultVoiceId = "Schedar";
                     const monotonicInstruction = `Say monotonically, neutrally, flatly and slightly fast: ${transcribedText}`;
-                    const ttsBuffer = await gemini.generateSpeech(monotonicInstruction, defaultVoiceId);
-                    
-                    const tempTtsWavPath = `ivr2:${TEMP_FOLDER}/${ApiCallId}_listener_tts.wav`;
-                    await yemot.uploadFile(tempTtsWavPath, ttsBuffer);
+                    // Gemini, ובמקרה של שגיאה - TTS של ימות המשיח
+                    await generateSpeechWithYemotFallback(yemot, `ivr2:${TEMP_FOLDER}/${ApiCallId}_listener_tts`, monotonicInstruction, transcribedText, defaultVoiceId);
 
                     // השמעת הקראה ותפריט אישור למאזין
                     responseBuilder = new YemotCommandBuilder("read")
@@ -314,9 +375,8 @@ module.exports = async (req, res) => {
                         // קול ברירת מחדל מנהל
                         const defaultVoiceId = "Schedar";
                         const monotonicInstruction = `Say monotonically, neutrally, flatly and slightly fast: ${savedText}`;
-                        const ttsBuffer = await gemini.generateSpeech(monotonicInstruction, defaultVoiceId);
-                        
-                        await yemot.uploadFile(`ivr2:${TEMP_FOLDER}/${ApiCallId}_listener_tts.wav`, ttsBuffer);
+                        // Gemini, ובמקרה של שגיאה - TTS של ימות המשיח
+                        await generateSpeechWithYemotFallback(yemot, `ivr2:${TEMP_FOLDER}/${ApiCallId}_listener_tts`, monotonicInstruction, savedText, defaultVoiceId);
 
                         // משמיעים למנהל את ההקראה ומציגים לו את תפריט ה-1,2,3
                         responseBuilder = new YemotCommandBuilder("read")
@@ -341,10 +401,10 @@ module.exports = async (req, res) => {
                         // מאזין אישר -> שמירה אוטומטית סופית
                         const cleanDestFolder = cleanAndSanitizeFolder(defaultSaveFolderConfig);
                         const nextFileNum = await yemot.getNextSequenceFileName(cleanDestFolder || "/");
-                        const finalPath = cleanDestFolder ? `ivr2:/${cleanDestFolder}/${nextFileNum}.wav` : `ivr2:/${nextFileNum}.wav`;
+                        const finalBasePath = cleanDestFolder ? `ivr2:/${cleanDestFolder}/${nextFileNum}` : `ivr2:/${nextFileNum}`;
                         
-                        const listenerTtsBuffer = await yemot.downloadFile(`ivr2:${TEMP_FOLDER}/${ApiCallId}_listener_tts.wav`);
-                        await yemot.uploadFile(finalPath, listenerTtsBuffer);
+                        // שמירת ה-wav של Gemini, או קובץ ה-TTS של ימות אם Gemini נכשל
+                        await copyTempSpeechToFinal(yemot, `ivr2:${TEMP_FOLDER}/${ApiCallId}_listener_tts`, finalBasePath);
 
                         responseBuilder = new YemotCommandBuilder("id_list_message")
                             .addText("ההודעה נשלחה לבדיקה, היא תעלה למערכת בזמן הקרוב.")
@@ -481,19 +541,21 @@ module.exports = async (req, res) => {
 
                 // יצירת דיבור רובוטי מונוטוני מהיר
                 const monotonicInstructionAdmin = `Say monotonically, neutrally, flatly and slightly fast: ${transcribedTextForTts}`;
-                const finalTtsBuffer = await gemini.generateSpeech(monotonicInstructionAdmin, chosenVoiceId);
-
-                // העלאת הקובץ למיקום זמני לצורך סנכרון מהיר
-                const tempTtsWavPath = `ivr2:${TEMP_FOLDER}/${ApiCallId}_tts.wav`;
-                await yemot.uploadFile(tempTtsWavPath, finalTtsBuffer);
+                // Gemini, ובמקרה של שגיאה - TTS של ימות המשיח (העלאה למיקום זמני לצורך סנכרון מהיר)
+                const speechResult = await generateSpeechWithYemotFallback(yemot, `ivr2:${TEMP_FOLDER}/${ApiCallId}_tts`, monotonicInstructionAdmin, transcribedTextForTts, chosenVoiceId);
                 if (saveType === "1") {
                     // שמירה רגילה - מעבר ישיר לביצוע השמירה (אין צורך בשאלות נוספות)
                     let targetFolder = query.TargetFolderDefault === "0" ? "" : query.TargetFolderDefault;
                     const cleanFolder = cleanAndSanitizeFolder(targetFolder);
                     const nextSeqFile = await yemot.getNextSequenceFileName(cleanFolder || "/");
                     
-                    const finalUploadPath = cleanFolder ? `ivr2:/${cleanFolder}/${nextSeqFile}.wav` : `ivr2:/${nextSeqFile}.wav`;
-                    await yemot.uploadFile(finalUploadPath, finalTtsBuffer);
+                    const finalUploadBase = cleanFolder ? `ivr2:/${cleanFolder}/${nextSeqFile}` : `ivr2:/${nextSeqFile}`;
+                    if (speechResult.type === 'wav') {
+                        await yemot.uploadFile(`${finalUploadBase}.wav`, speechResult.buffer);
+                    } else {
+                        // Gemini נכשל - שמירת קובץ TTS של ימות המשיח עם התמלול
+                        await yemot.uploadTextFile(`${finalUploadBase}.tts`, transcribedTextForTts);
+                    }
 
                     responseBuilder = new YemotCommandBuilder("id_list_message")
                         .addText(`הקובץ נשמר בהצלחה כקובץ מספר ${nextSeqFile} תודה ולהתראות`)
@@ -523,14 +585,12 @@ module.exports = async (req, res) => {
                 let targetSystemFolder = query.TargetFolderDefault === "0" ? "" : query.TargetFolderDefault;
                 const cleanSystemFolder = cleanAndSanitizeFolder(targetSystemFolder);
                 
-                // הורדת ה-TTS המוגמר מהמיקום הזמני (כבר עיבדנו והעלינו אותו בשלב 301)
-                const completedTtsBuffer = await yemot.downloadFile(`ivr2:${TEMP_FOLDER}/${ApiCallId}_tts.wav`);
-                
                 const systemFileName = `M${systemMsgNumber}.wav`;
-                const systemUploadPath = cleanSystemFolder ? `ivr2:/${cleanSystemFolder}/${systemFileName}` : `ivr2:/${systemFileName}`;
+                const systemUploadBase = cleanSystemFolder ? `ivr2:/${cleanSystemFolder}/M${systemMsgNumber}` : `ivr2:/M${systemMsgNumber}`;
                 
-                // שמירה סופית כהודעת מערכת
-                await yemot.uploadFile(systemUploadPath, completedTtsBuffer);
+                // שמירה סופית כהודעת מערכת: ה-wav המוגמר מהמיקום הזמני (שלב 301),
+                // או קובץ ה-TTS של ימות המשיח אם Gemini נכשל
+                await copyTempSpeechToFinal(yemot, `ivr2:${TEMP_FOLDER}/${ApiCallId}_tts`, systemUploadBase);
 
                 responseBuilder = new YemotCommandBuilder("id_list_message")
                     .addText(`הקובץ נשמר בהצלחה כהודעת מערכת ${systemFileName} בשלוחה המבוקשת`)

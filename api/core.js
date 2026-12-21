@@ -463,6 +463,16 @@ class YemotManager {
         return JSON.parse(response.body.toString('utf8'));
     }
 
+    /**
+     * מחיקת קובץ בימות המשיח (FileAction / delete)
+     */
+    async deleteFile(path) {
+        TelemetryLogger.info("YemotManager", "deleteFile", `מוחק קובץ בנתיב: ${path}`);
+        const url = `https://${this.baseUrl}/ym/api/FileAction?token=${this.token}&action=delete&what=${encodeURIComponent(path)}`;
+        const response = await HttpClient.request(url, { method: 'GET' });
+        return JSON.parse(response.body.toString('utf8'));
+    }
+
     async getTextFile(path) {
         try {
             const buffer = await this.downloadFile(path);
