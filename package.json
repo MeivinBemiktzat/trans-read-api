@@ -7,6 +7,6 @@
     "start": "node api/index.js"
   },
   "engines": {
-    "node": "20.x"
+    "node": "26.x"
   }
 }

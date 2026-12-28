@@ -15,6 +15,7 @@
  */
 
 const https = require('https');
+const http = require('http');
 const crypto = require('crypto');
 
 // ============================================================================
@@ -219,7 +220,8 @@ class AudioProcessor {
 class HttpClient {
     static request(url, options, postData = null) {
         return new Promise((resolve, reject) => {
-            const req = https.request(url, options, (res) => {
+            const transport = String(url).startsWith('http:') ? http : https;
+            const req = transport.request(url, options, (res) => {
                 const chunks =[];
                 res.on('data', (chunk) => chunks.push(chunk));
                 res.on('end', () => {
@@ -394,6 +396,76 @@ ${text}`
 }
 
 // ============================================================================
+// [7.1] תמלול קול לטקסט - פונקציית הפייתון api/transcribe.py
+// ============================================================================
+class TranscriptionManager {
+    constructor(transcribeUrl) {
+        if (!transcribeUrl) throw new IvrInternalError("TranscriptionManager requires a URL.");
+        this.url = transcribeUrl;
+    }
+
+    /**
+     * שולח את בייטי ה-wav לפונקציית התמלול ומחזיר את הטקסט (מחרוזת ריקה אם לא זוהה דיבור)
+     */
+    async transcribe(audioBuffer) {
+        TelemetryLogger.info("TranscriptionManager", "transcribe", `שולח הקלטה לתמלול (${audioBuffer.length} bytes)`);
+        const timer = TelemetryLogger.startTimer();
+
+        const operation = async () => {
+            const options = {
+                method: 'POST',
+                headers: { 'Content-Type': 'audio/wav', 'Content-Length': audioBuffer.length }
+            };
+            const response = await HttpClient.request(this.url, options, audioBuffer);
+            return JSON.parse(response.body.toString('utf8'));
+        };
+
+        const result = await RetryHandler.executeWithBackoff(operation, 3);
+        TelemetryLogger.endTimer("TranscriptionManager", "transcribe", timer);
+
+        if (result && typeof result.text === 'string') {
+            return result.text.trim();
+        }
+        throw new IvrInternalError(`Invalid transcription response: ${JSON.stringify(result)}`);
+    }
+}
+
+// ============================================================================
+// [7.2] הקראה בקול Michael - שרת ה-TTS הנפרד (תיקיית tts-server)
+// ============================================================================
+class MichaelTtsManager {
+    constructor(serverUrl, apiKey = "") {
+        this.serverUrl = (serverUrl || "").replace(/\/+$/, "");
+        this.apiKey = apiKey;
+    }
+
+    /**
+     * מקריא טקסט בקול Michael ומחזיר Buffer של קובץ WAV
+     */
+    async generateSpeech(text) {
+        if (!this.serverUrl) throw new IvrInternalError("TTS_SERVER_URL is not configured.");
+        TelemetryLogger.info("MichaelTtsManager", "generateSpeech", "מייצר דיבור בקול Michael");
+        const timer = TelemetryLogger.startTimer();
+
+        const operation = async () => {
+            const postData = Buffer.from(JSON.stringify({ text }), 'utf8');
+            const headers = { 'Content-Type': 'application/json', 'Content-Length': postData.length };
+            if (this.apiKey) headers['X-Api-Key'] = this.apiKey;
+            const response = await HttpClient.request(`${this.serverUrl}/tts`, { method: 'POST', headers }, postData);
+            return response.body;
+        };
+
+        const wavBuffer = await RetryHandler.executeWithBackoff(operation, 3);
+        TelemetryLogger.endTimer("MichaelTtsManager", "generateSpeech", timer);
+
+        if (!wavBuffer || wavBuffer.length < 44 || wavBuffer.toString('utf8', 0, 4) !== 'RIFF') {
+            throw new IvrInternalError("TTS server did not return a valid WAV file.");
+        }
+        return wavBuffer;
+    }
+}
+
+// ============================================================================
 // [8] מחלקת תקשורת מתקדמת מול "ימות המשיח"
 // ============================================================================
 class YemotManager {
@@ -509,4 +581,4 @@ class YemotManager {
     }
 }
 
-module.exports = { GeminiManager, YemotManager, GEMINI_VOICES, AudioProcessor, WavEncoder, TelemetryLogger, RetryHandler };
+module.exports = { GeminiManager, YemotManager, TranscriptionManager, MichaelTtsManager, GEMINI_VOICES, AudioProcessor, WavEncoder, TelemetryLogger, RetryHandler };

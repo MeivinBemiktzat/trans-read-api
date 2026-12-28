@@ -1,0 +1,7 @@
+phonikud==0.4.1
+phonikud-onnx==1.0.6
+piper-onnx==1.0.6
+tokenizers==0.21.1
+onnxruntime==1.32.0
+soundfile==0.14.0
+numpy==2.5.5
